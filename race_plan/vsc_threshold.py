@@ -138,14 +138,14 @@ def compute_wait_window(
     hazard_at_open = per_lap_caution_probability(state, earliest_lap)
     if pull_the_plug >= latest_safe_lap:
         reason = (
-            f"tyre life runs out first — a caution is still worth waiting for at lap {latest_safe_lap}, "
-            f"but the stint can't safely go further"
+            f"a safety car would still be worth waiting for at lap {latest_safe_lap}, "
+            f"but these tyres can't safely go any further"
         )
     elif pull_the_plug <= earliest_lap:
         reason = (
-            f"no waiting window — at {hazard_at_open * 100:.1f}%/lap a caution saves "
-            f"{hazard_at_open * saving:.2f}s in expectation, already less than the "
-            f"{degradation * max(earliest_lap - stint_start_lap, 1):.2f}s/lap the worn tyre is costing"
+            f"at {hazard_at_open * 100:.1f}% a lap, the chance of one is worth "
+            f"{hazard_at_open * saving:.2f} s, less than the "
+            f"{degradation * max(earliest_lap - stint_start_lap, 1):.2f} s a lap the worn tyres are costing"
         )
     else:
         reason = (

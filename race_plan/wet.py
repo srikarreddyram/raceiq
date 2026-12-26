@@ -37,20 +37,20 @@ from models.common.data import is_classified
 from models.common.db import get_connection
 
 WET_COMPOUNDS = ("INTERMEDIATE", "WET")
-SLICKS = ("SOFT", "MEDIUM", "HARD")
+SLICKS = ("SOFT", "MEDIUM", "HARD", "SUPERSOFT", "ULTRASOFT", "HYPERSOFT")  # the last three in 2018 only
 # How far to trust a forecast (race_plan/rain_forecast_check.py). The
-# archived race-day forecast for every race since 2024 that has one (60),
+# archived race-day forecast for every race since 2024 that has one (66),
 # its chance of rain around the start against what happened:
 #
 #     forecast    races   rain fell   field on wet-weather tyres
-#     0-10%         37       5%          none
+#     0-10%         42       5%          none
 #     10-30%         7      43%          none
 #     30-50%         5      40%          none
 #     50-70%         3      none         none
-#     90-100%        8      88%          7 of 8
+#     90-100%        9      89%          8 of 9
 #
 # Every race the field ran wet-weather tyres in was forecast at 90% or
-# more; none of the 52 below it was. The wet plan used to lead from 50%,
+# more; none of the 57 below it was. The wet plan used to lead from 50%,
 # and did at Singapore 2026 on a 65% forecast — the race was dry. It now
 # leads from 90%, shows as a possibility from 50%, and carries this track
 # record. The archive keeps the freshest forecast for each hour, issued
@@ -59,11 +59,11 @@ WET_PLAN_PROBABILITY = 0.5  # show the wet plan from this chance of rain
 WET_PLAN_LEADS = 0.9  # and lead with it, ahead of the dry plan, from this one
 FORECAST_TRACK_RECORD = (
     # (lowest chance, highest chance, races, races with the field on wet-weather tyres)
-    (0.0, 0.1, 37, 0),
+    (0.0, 0.1, 42, 0),
     (0.1, 0.3, 7, 0),
     (0.3, 0.5, 5, 0),
     (0.5, 0.9, 3, 0),
-    (0.9, 1.01, 8, 7),
+    (0.9, 1.01, 9, 8),
 )
 
 
@@ -236,6 +236,14 @@ def _pct(x: float) -> str:
     return f"{x * 100:.0f}%"
 
 
+def _places(gain: float | None) -> str:
+    if gain is None:
+        return "ended up about level"
+    if abs(gain) < 0.05:
+        return "neither gained nor lost places"
+    return f"{'gained' if gain > 0 else 'lost'} {abs(gain):.1f} places"
+
+
 def build_wet_plan(
     chance_at_start: float | None,
     hourly: list[dict] | None,
@@ -271,17 +279,16 @@ def build_wet_plan(
         },
     ]
     if f.to_slicks_median_laps is not None:
-        early = f"+{f.early_switch_gain:.1f}" if f.early_switch_gain is not None else "—"
-        late = f"{f.late_switch_gain:+.1f}" if f.late_switch_gain is not None else "—"
         lo, hi = f.to_slicks_range
         mix = ", ".join(f"{c.lower()} {_pct(v)}" for c, v in sorted(f.slick_after_wet.items(), key=lambda kv: -kv[1])[:3])
         calls.append(
             {
                 "title": f"Back to slicks about {f.to_slicks_median_laps:.0f} laps after the rain stops",
                 "text": (
-                    f"That's when most of the field has switched (usually {lo:.0f}-{hi:.0f} laps, over {f.to_slicks_races} races). "
-                    f"Go with the first wave: cars that switched with the field or up to two laps ahead gained {early} places "
-                    f"on average ({f.switch_cars[0]} cars); a lap to three late, {late} ({f.switch_cars[1]} cars). "
+                    f"That's when most of the field has switched (usually {lo:.0f} to {hi:.0f} laps, over {f.to_slicks_races} races). "
+                    f"Go with the first wave: cars that switched with the field or up to two laps ahead "
+                    f"{_places(f.early_switch_gain)} on average ({f.switch_cars[0]} cars), and those one to three laps late "
+                    f"{_places(f.late_switch_gain)} ({f.switch_cars[1]} cars). "
                     f"Slicks fitted at the switch: {mix}. In {f.stayed_wet_races} of {f.wet_races} wet races the track never dried "
                     f"enough and the field finished on wet-weather tyres."
                 ),
@@ -306,7 +313,7 @@ def build_wet_plan(
             "title": "Expect it to be neutralised",
             "text": (
                 f"Wet races had a safety car {_pct(sc_wet)} of the time ({_pct(sc_dry)} dry) and a red flag {_pct(red_wet)} "
-                f"({_pct(red_dry)} dry) — and a red flag hands everyone a free tyre change. Finishers made {stops_wet:.1f} stops "
+                f"({_pct(red_dry)} dry), and a red flag hands everyone a free tyre change. Finishers made {stops_wet:.1f} stops "
                 f"on average, against {stops_dry:.1f} in the dry: plan the tyre sets for three."
             ),
         }

@@ -163,6 +163,12 @@ class RacePlan:
     # options — with the share of cars at this circuit that started on it.
     start_tyre_basis: str = "simulation"
     start_tyre_share: float | None = None
+    # What cars have actually started on here most often, whatever the plan
+    # picked. The simulation can't price an undercut, so where it does have a
+    # preference it leans to a late stop on hards that teams rarely make
+    # (choose_start_tyre) — the page shows the two side by side.
+    usual_start_compound: str | None = None
+    usual_start_share: float | None = None
 
     @property
     def compound_choice_is_decisive(self) -> bool:
@@ -405,6 +411,15 @@ def choose_start_tyre(results: dict, stop_patterns: StopPatterns | None) -> tupl
     return pick, "most common start here", starts.get(pick, 0) / total
 
 
+def usual_start(stop_patterns: StopPatterns | None) -> tuple[str | None, float | None]:
+    """The tyre most cars have started on at this circuit, and their share."""
+    starts = Counter(stints[0] for stints in stop_patterns.compounds if stints) if stop_patterns is not None else Counter()
+    if not starts:
+        return None, None
+    compound, n = starts.most_common(1)[0]
+    return compound, n / sum(starts.values())
+
+
 def _windows_from_candidates(best: StrategyScore, scored: list[StrategyScore]) -> list[PlannedStop]:
     """Turn the near-optimal candidates into one window per stop.
 
@@ -594,6 +609,7 @@ def build_race_plan(
         for compound, outcome in sorted(results.items(), key=lambda kv: -kv[1][0].strategy_score)
     ]
 
+    habit, habit_share = usual_start(stop_patterns)
     return RacePlan(
         cold_start_circuit=bool(
             state.historical_sc_rate is None or pd.isna(state.historical_sc_rate)
@@ -628,6 +644,8 @@ def build_race_plan(
         rival_stops_source=stop_patterns.source if stop_patterns is not None else "rule",
         start_tyre_basis=start_basis,
         start_tyre_share=start_share,
+        usual_start_compound=habit,
+        usual_start_share=habit_share,
         wet=wet_plan,
     )
 

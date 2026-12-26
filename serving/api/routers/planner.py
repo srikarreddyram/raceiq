@@ -111,6 +111,8 @@ def get_race_plan(
         compound_choice_is_decisive=plan.compound_choice_is_decisive,
         start_tyre_basis=plan.start_tyre_basis,
         start_tyre_share=finite(plan.start_tyre_share),
+        usual_start_compound=plan.usual_start_compound,
+        usual_start_share=finite(plan.usual_start_share),
         stops=[
             {
                 "stop_number": s.stop_number,

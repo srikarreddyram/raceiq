@@ -547,6 +547,8 @@ class RacePlanResponse(BaseModel):
     # number (race_plan/grid_sensitivity.py).
     typical_expected_finish: float | None
     typical_win_probability: float | None
+    usual_start_compound: str | None  # what cars have most often started on here, whatever the plan picked
+    usual_start_share: float | None
     typical_points_probability: float | None
     typical_expected_points: float | None
     strategy_edge_note: str
