@@ -1,428 +1,335 @@
 /**
- * Race View — PRD Section 13.2's first named view: "live or historical
- * race state ... current strategy recommendation with simulation outcome
- * distribution".
+ * During the race: from any lap of a race that's been run, when should this
+ * car stop next?
  *
- * Layout follows §5's rhythm: one wide hero card establishing identity and
- * the headline numbers, then detail sections below it — never
- * re-litigating who this is in every panel.
- *
- * The page is themed to the driver's constructor colour via §2's
- * accentVars: the whole subtree re-skins with no prop drilling, so a
- * Ferrari strategy call reads Ferrari red and a McLaren one papaya,
- * without a single conditional inside the components.
+ * There's no live timing feed, so "the race" is a real lap that happened, and
+ * the lap slider moves through it. The page gives the engine's call on the
+ * race strip, then why, then a place to try a different call through the
+ * same simulation.
  */
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { api } from "../../api/client";
-import type { ScoredStrategy } from "../../api/types";
+import type { PitPlan, SimulationOutcome, StrategyRecommendation } from "../../api/types";
 import { useAsync } from "../../api/useAsync";
-import { Card, EmptyState, ErrorState, SectionLabel, Stat, TableSkeleton, tierColor } from "../../design/primitives";
+import { Empty, ErrorState, Field, Fig, Figures, How, Masthead, Section, Skeleton } from "../../design/primitives";
 import { accentVars, teamAccent } from "../../design/theme";
-import { C, DISPLAY, F, NUM, compoundColor } from "../../design/tokens";
-import { SPRING } from "../../design/Animations";
+import { C } from "../../design/tokens";
+import { capital, compoundPlural, fullName, pct, planWords, signed, surname } from "../../lib/names";
 import { FinishDistribution } from "../components/FinishDistribution";
-import { RaceSelector, useRaceSelection } from "../components/RaceSelector";
-import { StrategyLab } from "./SimulationView";
+import { DriverSelect, SeasonStrip } from "../components/SeasonStrip";
+import { StrategyBar, type Stint } from "../components/StrategyBar";
+import { useWeekend } from "../WeekendContext";
 
-function pct(value: number): string {
-  return `${(value * 100).toFixed(1)}%`;
+const COMPOUNDS = ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"];
+const SIMULATIONS = 2000;
+
+/** "Stay out, then hards on lap 39." */
+function call(rec: StrategyRecommendation): string {
+  const plan = rec.recommended_strategy.pit_plan;
+  if (!plan.length) return "Stay out to the flag.";
+  const [[lap, compound], ...later] = plan;
+  const then = later.length ? `, then ${later.map(([l, c]) => `${compoundPlural(c)} on ${l}`).join(", ")}` : "";
+  return lap <= rec.current_lap + 1 ? `Pit now for ${compoundPlural(compound)}${then}.` : `Stay out, then ${compoundPlural(compound)} on lap ${lap}${then}.`;
 }
 
-/** A pit plan rendered as compound chips rather than the raw label string. */
-function PitPlanChips({ plan }: { plan: [number, string][] }) {
-  if (plan.length === 0) {
-    return (
-      <span style={{ fontFamily: F.mono, fontSize: 11, color: C.muted, letterSpacing: "0.1em" }}>
-        NO FURTHER STOPS
-      </span>
-    );
+function stintsFrom(rec: StrategyRecommendation, plan: PitPlan): Stint[] {
+  const total = rec.current_lap + rec.laps_remaining;
+  const start = Math.max(0, rec.current_lap - rec.now.tyre_age);
+  const stints: Stint[] = start > 0 ? [{ compound: null, from: 0, to: start }] : [];
+  let from = start;
+  let compound = rec.now.compound;
+  for (const [lap, next] of plan) {
+    stints.push({ compound, from, to: lap });
+    from = lap;
+    compound = next;
   }
+  stints.push({ compound, from, to: total });
+  return stints;
+}
+
+/** Build any plan and run it through the simulation the engine used, from the same lap. */
+function YourCall({ rec, raceId }: { rec: StrategyRecommendation; raceId: string }) {
+  const last = rec.current_lap + rec.laps_remaining;
+  const [plan, setPlan] = useState<PitPlan>([[Math.min(rec.current_lap + 10, last - 1), "HARD"]]);
+  const [result, setResult] = useState<SimulationOutcome | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const change = (next: PitPlan) => {
+    setPlan(next);
+    setResult(null);
+  };
+
+  const run = async () => {
+    setRunning(true);
+    setError(null);
+    try {
+      setResult(await api.simulate({ race_id: raceId, lap_number: rec.current_lap, driver_id: rec.driver_id, pit_plan: plan, n_simulations: SIMULATIONS }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setResult(null);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const pick = rec.recommended_strategy;
+  const diff = result ? result.expected_points - pick.expected_points : 0;
   return (
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+    <Section title="Try your own call">
       {plan.map(([lap, compound], i) => (
-        <div key={`${lap}-${compound}-${i}`} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {i > 0 && <span style={{ color: C.faint, fontSize: 11 }}>→</span>}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 7,
-              background: C.raised,
-              border: `1px solid ${C.edge}`,
-              borderRadius: 3,
-              padding: "5px 10px",
-            }}
-          >
-            <span style={{ ...NUM, fontSize: 11, color: C.dim }}>L{lap}</span>
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: "50%",
-                background: compoundColor(compound),
-                display: "inline-block",
-              }}
+        <div key={i} className="controls" style={{ marginBottom: 12 }}>
+          <Field label={plan.length > 1 ? `Stop ${i + 1}, lap` : "Stop on lap"}>
+            <input
+              className="ctl"
+              type="number"
+              min={rec.current_lap + 1}
+              max={last - 1}
+              value={lap}
+              style={{ width: 96 }}
+              onChange={(e) => change(plan.map((s, j) => (j === i ? [Number(e.target.value), compound] : s)))}
             />
-            <span style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: "0.12em", color: C.text }}>
-              {compound}
-            </span>
-          </div>
+          </Field>
+          <Field label="For">
+            <select className="ctl" value={compound} onChange={(e) => change(plan.map((s, j) => (j === i ? [lap, e.target.value] : s)))}>
+              {COMPOUNDS.map((c) => (
+                <option key={c} value={c}>
+                  {capital(compoundPlural(c))}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <button type="button" className="link" style={{ height: 38 }} onClick={() => change(plan.filter((_, j) => j !== i))}>
+            Remove
+          </button>
         </div>
       ))}
-    </div>
-  );
-}
-
-function AlternativesTable({
-  alternatives,
-  topScore,
-}: {
-  alternatives: ScoredStrategy[];
-  topScore: number;
-}) {
-  if (alternatives.length === 0) return <EmptyState>NO ALTERNATIVE STRATEGIES SCORED</EmptyState>;
-
-  const headers = ["Strategy", "Win", "Podium", "Exp. finish", "Exp. pts", "vs pick"];
-  return (
-    <div style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse" }}>
-        <thead>
-          <tr>
-            {headers.map((h, i) => (
-              <th
-                key={h}
-                style={{
-                  textAlign: i === 0 ? "left" : "right",
-                  fontFamily: F.mono,
-                  fontSize: 9,
-                  letterSpacing: "0.2em",
-                  textTransform: "uppercase",
-                  color: C.faint,
-                  padding: "0 12px 10px",
-                  fontWeight: 400,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {alternatives.map((alt, i) => (
-            <tr key={alt.action} style={{ borderTop: `1px solid ${C.rule}` }}>
-              <td style={{ padding: "12px", minWidth: 240 }}>
-                <PitPlanChips plan={alt.pit_plan} />
-              </td>
-              <td style={{ ...NUM, padding: 12, textAlign: "right", fontSize: 12, color: C.text }}>
-                {pct(alt.win_probability)}
-              </td>
-              <td style={{ ...NUM, padding: 12, textAlign: "right", fontSize: 12, color: C.dim }}>
-                {pct(alt.podium_probability)}
-              </td>
-              <td style={{ ...NUM, padding: 12, textAlign: "right", fontSize: 12, color: C.dim }}>
-                P{alt.expected_finish.toFixed(1)}
-              </td>
-              <td style={{ ...NUM, padding: 12, textAlign: "right", fontSize: 12, color: C.dim }}>
-                {alt.expected_points.toFixed(1)}
-              </td>
-              {/* Shown relative to the engine's pick, not on an absolute
-                  scale: strategy_score is a weighted blend that naturally
-                  lands in a narrow low band (~0.02-0.20), so colouring it
-                  against a 0-1 quality ramp would paint every row red and
-                  say nothing. What a strategist actually wants here is
-                  "how much worse than the pick is this?". */}
-              <td
-                style={{
-                  ...NUM,
-                  padding: 12,
-                  textAlign: "right",
-                  fontSize: 12,
-                  color: tierColor(topScore > 0 ? alt.strategy_score / topScore : 0),
-                  animation: `fadeUp 0.4s ease both`,
-                  animationDelay: `${i * 0.04}s`,
-                }}
-              >
-                {topScore > 0 ? `${((alt.strategy_score / topScore) * 100).toFixed(0)}%` : "—"}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/**
- * The cross-check panel. This is RaceIQ-specific and worth surfacing
- * prominently: the Win Probability and Final Race Position classifiers
- * are trained independently of the Monte Carlo simulation, so a large
- * disagreement is a genuine signal — it's how this project found a real
- * simulator bug where a race leader was being modelled as likely to lose.
- */
-function CrossCheck({
-  label,
-  simulation,
-  model,
-  format,
-  disagreement,
-}: {
-  label: string;
-  simulation: number;
-  model: number;
-  format: (v: number) => string;
-  disagreement: number;
-}) {
-  const gap = Math.abs(simulation - model);
-  const warn = gap >= disagreement;
-  return (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "10px 0" }}>
-      <div style={{ fontFamily: F.mono, fontSize: 10, color: C.dim, letterSpacing: "0.1em" }}>{label}</div>
-      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-        <span style={{ ...NUM, fontSize: 13, color: C.text }}>{format(simulation)}</span>
-        <span style={{ fontSize: 10, color: C.faint }}>vs</span>
-        <span style={{ ...NUM, fontSize: 13, color: warn ? C.red : C.dim }}>{format(model)}</span>
-        <span
-          style={{
-            fontFamily: F.mono,
-            fontSize: 8.5,
-            letterSpacing: "0.14em",
-            padding: "3px 7px",
-            borderRadius: 2,
-            background: warn ? "rgba(220,38,38,0.12)" : "rgba(22,163,74,0.1)",
-            color: warn ? C.red : C.green,
-          }}
+      {plan.length === 0 && <p style={{ marginBottom: 12 }}>No stops: run to the flag on the tyres it's on.</p>}
+      <div style={{ display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" className="btn" onClick={run} disabled={running}>
+          {running ? "Simulating" : "Simulate it"}
+        </button>
+        <button
+          type="button"
+          className="link"
+          onClick={() => change([...plan, [Math.min((plan[plan.length - 1]?.[0] ?? rec.current_lap) + 12, last - 1), "HARD"]])}
         >
-          {warn ? "DISAGREE" : "AGREE"}
-        </span>
+          Add a stop
+        </button>
       </div>
-    </div>
+      {error && <ErrorState message={error} />}
+      {result && (
+        <div style={{ marginTop: 22 }}>
+          <p style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>
+            {Math.abs(diff) < 0.15
+              ? "Level with the engine's pick."
+              : diff > 0
+                ? `${diff.toFixed(1)} points better than the engine's pick.`
+                : `${Math.abs(diff).toFixed(1)} points worse than the engine's pick.`}
+          </p>
+          <table className="t">
+            <thead>
+              <tr>
+                <th />
+                <th>Finish</th>
+                <th>Win</th>
+                <th>Podium</th>
+                <th>Points</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ["Yours", result],
+                ["Engine's pick", pick],
+              ].map(([name, o]) => {
+                const r = o as SimulationOutcome;
+                return (
+                  <tr key={name as string}>
+                    <td>{name as string}</td>
+                    <td>P{r.expected_finish.toFixed(1)}</td>
+                    <td>{pct(r.win_probability)}</td>
+                    <td>{pct(r.podium_probability)}</td>
+                    <td>{r.expected_points.toFixed(1)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
   );
+}
+
+function Alternatives({ rec }: { rec: StrategyRecommendation }) {
+  const top = rec.recommended_strategy;
+  const rows = [top, ...rec.alternatives];
+  return (
+    <Section title="The next best options">
+      <div className="t-wrap">
+        <table className="t">
+          <thead>
+            <tr>
+              <th>Call</th>
+              <th>Finish</th>
+              <th>Spread</th>
+              <th>Win</th>
+              <th>Podium</th>
+              <th>Points</th>
+              <th>Against the pick</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s, i) => (
+              <tr key={s.action} className={i === 0 ? "on" : undefined}>
+                <td>{capital(planWords(s.action))}</td>
+                <td>P{s.expected_finish.toFixed(1)}</td>
+                <td>±{Math.sqrt(s.risk_score).toFixed(1)}</td>
+                <td>{pct(s.win_probability)}</td>
+                <td>{pct(s.podium_probability)}</td>
+                <td>{s.expected_points.toFixed(1)}</td>
+                <td className={i === 0 ? undefined : "sub"}>{i === 0 ? "The pick" : signed(s.expected_points - top.expected_points, 1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="note" style={{ marginTop: 12 }}>
+        Best of {rec.n_candidates_evaluated} strategies tried. Spread is how far the finishing place moves between simulated races. The
+        points move by about 0.1 when the same race is simulated again, so a gap smaller than that means nothing.
+      </p>
+    </Section>
+  );
+}
+
+/** The API's two "can't call this lap" answers, said the way a person would. */
+function explain(error: string, name: string, lap: number): string {
+  if (error.startsWith("No data for")) return `${name} wasn't running on lap ${lap}. Try an earlier lap.`;
+  if (error.startsWith("No tyre data for")) return `The timing feed didn't record ${name}'s tyres on lap ${lap}, so there's no call to make. Try another lap or driver.`;
+  return error;
 }
 
 export function RaceView() {
-  const state = useRaceSelection();
-  const { selection } = state;
-  // In-race calls replay a real lap, so an unrun round has nothing to call yet.
-  const upcoming = state.race != null && !state.race.has_results;
-  const ready = state.ready && !upcoming;
-  const [nSimulations, setNSimulations] = useState(2000);
+  const { raceId, driverId, lap, setLap, race, drivers } = useWeekend();
+  const upcoming = race != null && !race.has_results;
+  // The slider moves freely; the engine is asked once it settles.
+  const [draft, setDraft] = useState(lap);
+  useEffect(() => {
+    const t = setTimeout(() => setLap(draft), 350);
+    return () => clearTimeout(t);
+  }, [draft, setLap]);
 
   const recommendation = useAsync(
-    () =>
-      api.optimalStrategy({
-        race_id: selection.raceId,
-        lap_number: selection.lap,
-        driver_id: selection.driverId,
-        n_simulations: nSimulations,
-      }),
-    [selection.raceId, selection.lap, selection.driverId, nSimulations],
-    ready,
+    () => api.optimalStrategy({ race_id: raceId, lap_number: lap, driver_id: driverId, n_simulations: SIMULATIONS }),
+    [raceId, lap, driverId],
+    Boolean(raceId && driverId && race && !upcoming),
   );
+  // Which race a recommendation belongs to isn't in the payload, so remember what was asked.
+  const [answered, setAnswered] = useState("");
+  useEffect(() => {
+    if (recommendation.data) setAnswered(`${raceId}|${recommendation.data.driver_id}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recommendation.data]);
+  const rec = recommendation.data && answered === `${raceId}|${driverId}` ? recommendation.data : null;
 
-  const rec = recommendation.data;
-  const accent = teamAccent(rec?.team_id);
   const top = rec?.recommended_strategy;
+  const total = rec ? rec.current_lap + rec.laps_remaining : null;
+  const [distance, setDistance] = useState(60);
+  useEffect(() => {
+    if (total) setDistance(total);
+  }, [total]);
+  const driver = drivers.data?.find((d) => d.driver_id === driverId);
+  const stints = useMemo(() => (rec ? stintsFrom(rec, rec.recommended_strategy.pit_plan) : []), [rec]);
 
   return (
-    <div style={accentVars(accent)}>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 16, gap: 16, flexWrap: "wrap" }}>
-        <div>
-          <SectionLabel>Race strategy</SectionLabel>
-          <h1 style={{ ...DISPLAY, fontSize: 34, margin: "8px 0 0", letterSpacing: "0.02em" }}>
-            {state.race?.name ?? "Strategy call"}
-            {!upcoming && ` — lap ${selection.lap}`}
-          </h1>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontFamily: F.mono, fontSize: 9, letterSpacing: "0.2em", color: C.faint }}>SIMS</span>
-          <select
-            value={nSimulations}
-            onChange={(e) => setNSimulations(Number(e.target.value))}
-            style={{
-              background: C.raised,
-              color: C.text,
-              border: `1px solid ${C.edge}`,
-              borderRadius: 4,
-              padding: "7px 10px",
-              fontFamily: F.mono,
-              fontSize: 11,
-            }}
-          >
-            {[500, 1000, 2000, 5000].map((n) => (
-              <option key={n} value={n}>
-                {n.toLocaleString()}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+    <div style={accentVars(teamAccent(rec?.team_id ?? driver?.constructor_id ?? null))}>
+      <SeasonStrip completedOnly />
+      <Masthead title={race?.name ?? " "}>
+        {upcoming ? "This race hasn't been run yet." : "Pick a lap of the race as it was run, and the engine says when to stop next."}
+      </Masthead>
 
-      <RaceSelector state={state} completedOnly />
-
-      {upcoming && (
-        <Card style={{ padding: "22px 24px" }}>
-          <div style={{ ...DISPLAY, fontSize: 22 }}>{state.race?.name} hasn't been run yet</div>
-          <div style={{ fontFamily: F.body, fontSize: 13.5, color: C.muted, marginTop: 8, lineHeight: 1.6 }}>
-            In-race strategy calls replay a real lap of a race that's happened. For an upcoming race, the Race Weekend planner
-            plans it from the forecast, the circuit's history and the expected grid — or pick a completed race above to replay.
-          </div>
-          <NavLink
-            to="/pitwall/weekend"
-            style={{
-              display: "inline-block",
-              marginTop: 14,
-              background: C.carbon,
-              color: "#fff",
-              borderRadius: 6,
-              padding: "10px 18px",
-              fontFamily: F.mono,
-              fontWeight: 700,
-              fontSize: 12,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
-              textDecoration: "none",
-            }}
-          >
-            Plan {state.race?.name}
+      {upcoming ? (
+        <>
+          <Empty>In-race calls replay a real lap, so there's nothing to call until the race has happened. Until then, plan it.</Empty>
+          <NavLink to="/pitwall/weekend" className="btn">
+            Go to the race plan
           </NavLink>
-        </Card>
-      )}
-      {!ready && !upcoming && <EmptyState>SELECT A RACE, DRIVER AND LAP TO RUN THE ENGINE</EmptyState>}
-      {recommendation.error && <ErrorState message={recommendation.error} />}
-      {ready && recommendation.loading && <TableSkeleton rows={6} />}
+        </>
+      ) : (
+        <>
+          <div className="controls">
+            <Field label="Driver">
+              <DriverSelect />
+            </Field>
+            <div style={{ flex: "1 1 340px" }}>
+              <label className="field" htmlFor="lap">
+                <span>
+                  After lap <b style={{ fontSize: 17, color: C.ink }}>{draft}</b> of {distance}
+                </span>
+              </label>
+              <input id="lap" className="lap" type="range" min={2} max={distance - 1} value={Math.min(draft, distance - 1)} onChange={(e) => setDraft(Number(e.target.value))} />
+            </div>
+          </div>
 
-      {rec && top && !recommendation.loading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          {/* Hero card — identity established once, at the top. */}
-          <Card accent={accent} style={{ padding: "22px 26px" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 32, alignItems: "flex-start" }}>
-              <div style={{ minWidth: 220, flex: "1 1 240px" }}>
-                <SectionLabel>Recommended action</SectionLabel>
-                <div style={{ marginTop: 14, marginBottom: 16 }}>
-                  <PitPlanChips plan={top.pit_plan} />
-                </div>
-                <div style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
-                  <span style={{ fontFamily: F.mono, fontSize: 10, color: C.faint, letterSpacing: "0.12em" }}>
-                    {rec.driver_id.toUpperCase()} · {rec.team_id.toUpperCase()}
-                  </span>
-                  <span style={{ fontFamily: F.mono, fontSize: 10, color: C.faint, letterSpacing: "0.12em" }}>
-                    LAP {rec.current_lap} · {rec.laps_remaining} REMAINING
-                  </span>
-                </div>
+          {recommendation.error && <ErrorState message={explain(recommendation.error, surname(driverId, drivers.data), lap)} />}
+          {!rec && recommendation.loading && <Skeleton heights={[250, 60, 260]} />}
+
+          {rec && top && !recommendation.error && (
+            <div className={recommendation.loading ? "busy" : undefined} style={{ marginTop: 22 }} aria-busy={recommendation.loading}>
+              <div className="strip on-dark">
+                <p className="who">
+                  {recommendation.loading ? (
+                    `Simulating from lap ${lap}`
+                  ) : (
+                    <>
+                      {fullName(driver)}, P{rec.now.position} on {rec.now.tyre_age}-lap-old {compoundPlural(rec.now.compound)}
+                      {rec.now.gap_ahead != null && rec.now.driver_ahead ? `, ${rec.now.gap_ahead.toFixed(1)} s behind ${surname(rec.now.driver_ahead, drivers.data)}` : ""}
+                    </>
+                  )}
+                </p>
+                <h2>{call(rec)}</h2>
+                <StrategyBar totalLaps={rec.current_lap + rec.laps_remaining} stints={stints} now={rec.current_lap} />
               </div>
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))",
-                  gap: 26,
-                  flex: "2 1 460px",
-                }}
-              >
-                <Stat label="Win" value={pct(top.win_probability)} color={accent} />
-                <Stat label="Podium" value={pct(top.podium_probability)} />
-                <Stat label="Points" value={pct(top.points_probability)} />
-                <Stat label="Exp. finish" value={`P${top.expected_finish.toFixed(1)}`} />
-                <Stat label="Exp. points" value={top.expected_points.toFixed(1)} />
+              <div style={{ marginTop: 24 }}>
+                <Figures>
+                  <Fig value={`P${top.expected_finish.toFixed(1)}`} label="Expected finish" />
+                  <Fig value={pct(top.win_probability)} label="Win" />
+                  <Fig value={pct(top.podium_probability)} label="Podium" />
+                  <Fig value={pct(top.points_probability)} label="Points finish" />
+                  <Fig value={top.expected_points.toFixed(1)} label="Expected points" />
+                </Figures>
+              </div>
+
+              <div className="split">
+                <Section title="Why">
+                  <ul style={{ display: "grid", gap: 10, maxWidth: "62ch" }}>
+                    {rec.reasoning.map((line) => (
+                      <li key={line} style={line.includes("disagrees") ? { fontWeight: 600, color: C.red } : undefined}>
+                        {line}
+                      </li>
+                    ))}
+                  </ul>
+                  <How title="What the disagreements mean">
+                    <p>
+                      Two models trained separately from the simulation also judge this lap: one gives a win chance (here{" "}
+                      {pct(rec.win_probability_model_estimate)}), the other a finishing place (P{rec.expected_finish_model_estimate.toFixed(1)}).
+                      When they're far from the simulation, one of them is wrong, and it's worth knowing that before acting.
+                    </p>
+                  </How>
+                </Section>
+                <Section title="Where it finishes">
+                  <FinishDistribution distribution={top.finish_distribution} />
+                </Section>
+              </div>
+              <Alternatives rec={rec} />
+              <div className="split">
+                <YourCall key={`${raceId}${driverId}${rec.current_lap}`} rec={rec} raceId={raceId} />
               </div>
             </div>
-          </Card>
-
-          {/* Two-column detail: distribution + reasoning/cross-checks. */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 18 }}>
-            <Card style={{ padding: "20px 22px" }}>
-              <SectionLabel style={{ marginBottom: 16 }}>Outcome distribution</SectionLabel>
-              <FinishDistribution distribution={top.finish_distribution} />
-              <div
-                style={{
-                  marginTop: 14,
-                  paddingTop: 14,
-                  borderTop: `1px solid ${C.rule}`,
-                  display: "flex",
-                  justifyContent: "space-between",
-                  fontFamily: F.mono,
-                  fontSize: 10,
-                  color: C.faint,
-                  letterSpacing: "0.1em",
-                }}
-              >
-                <span>
-                  {rec.n_simulations.toLocaleString()} SIMS · {rec.n_candidates_evaluated} CANDIDATES
-                </span>
-                <span>SC IN {pct(top.safety_car_encounter_rate)} OF RUNS</span>
-              </div>
-            </Card>
-
-            <Card style={{ padding: "20px 22px" }}>
-              <SectionLabel style={{ marginBottom: 14 }}>Independent model cross-check</SectionLabel>
-              <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, lineHeight: 1.6, marginBottom: 8 }}>
-                The Win Probability and Final Race Position classifiers are trained separately from the
-                simulation. Where they disagree with it, one of them is wrong — and that's worth knowing
-                before acting on the call.
-              </div>
-              <CrossCheck
-                label="WIN PROBABILITY"
-                simulation={top.win_probability}
-                model={rec.win_probability_model_estimate}
-                format={pct}
-                disagreement={0.15}
-              />
-              <CrossCheck
-                label="EXPECTED FINISH"
-                simulation={top.expected_finish}
-                model={rec.expected_finish_model_estimate}
-                format={(v) => `P${v.toFixed(1)}`}
-                disagreement={3}
-              />
-
-              <SectionLabel style={{ margin: "20px 0 12px" }}>Reasoning</SectionLabel>
-              <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 10 }}>
-                {rec.reasoning.map((line, i) => (
-                  <li
-                    key={i}
-                    style={{
-                      fontFamily: F.body,
-                      fontSize: 12.5,
-                      lineHeight: 1.6,
-                      color: C.dim,
-                      paddingLeft: 14,
-                      borderLeft: `2px solid ${line.startsWith("Note:") ? C.red : accent}`,
-                      animation: "fadeUp 0.4s ease both",
-                      animationDelay: `${i * 0.05}s`,
-                    }}
-                  >
-                    {line}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          </div>
-
-          <StrategyLab rec={rec} selection={selection} />
-
-          <Card style={{ padding: "20px 22px" }}>
-            <SectionLabel style={{ marginBottom: 18 }}>
-              Alternatives considered ({rec.n_candidates_evaluated} evaluated)
-            </SectionLabel>
-            <AlternativesTable alternatives={rec.alternatives} topScore={top.strategy_score} />
-          </Card>
-
-          <div
-            style={{
-              fontFamily: F.mono,
-              fontSize: 9.5,
-              color: C.faint,
-              letterSpacing: "0.12em",
-              textAlign: "right",
-              animation: `statPop 0.5s ${SPRING} both`,
-            }}
-          >
-            HISTORICAL SNAPSHOT — NO LIVE TELEMETRY FEED (PRD §4)
-          </div>
-        </div>
+          )}
+        </>
       )}
     </div>
   );

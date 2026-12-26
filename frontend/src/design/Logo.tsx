@@ -1,21 +1,14 @@
 /**
- * The RaceIQ mark and wordmark.
- *
- * The mark is three forward-leaning bars rising left to right — a
- * strategy chart and the slant of F1's own speed lines in one shape. The
- * tallest bar is F1 red; the others are carbon (or white on a dark
- * surface). The wordmark is heavy italic Titillium, "RACE" in the
- * surface's ink and "IQ" in red — red used as F1 uses it, as the one hot
- * note, not a fill.
+ * The RaceIQ mark: three bars rising left to right on the lean of a speed
+ * line, the tallest in F1 red. The wordmark is Titillium bold italic, "RACE"
+ * in the surface's ink and "IQ" in red.
  */
 
-import { C, F } from "./tokens";
+import { C, FONT } from "./tokens";
 import { DEFAULT_ACCENT } from "./theme";
 
-export function LogoMark({ size = 28, onDark = false }: { size?: number; onDark?: boolean }) {
-  const ink = onDark ? "#FFFFFF" : C.carbon;
-  // Parallelograms on a 32x32 grid, every bar leaning the same 16 degrees
-  // (its lean scales with its height), 6 units wide.
+function LogoMark({ size, ink }: { size: number; ink: string }) {
+  // Parallelograms on a 32x32 grid, 6 wide, each leaning 16 degrees.
   const lean = Math.tan((16 * Math.PI) / 180);
   const bar = (x: number, h: number, fill: string) => {
     const dx = h * lean;
@@ -30,22 +23,12 @@ export function LogoMark({ size = 28, onDark = false }: { size?: number; onDark?
   );
 }
 
-export function Logo({ height = 28, onDark = false }: { height?: number; onDark?: boolean }) {
-  const ink = onDark ? "#FFFFFF" : C.carbon;
+export function Logo({ height = 24, onDark = false }: { height?: number; onDark?: boolean }) {
+  const ink = onDark ? "#FFFFFF" : C.ink;
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: height * 0.3 }} aria-label="RaceIQ">
-      <LogoMark size={height} onDark={onDark} />
-      <span
-        style={{
-          fontFamily: F.display,
-          fontWeight: 900,
-          fontStyle: "italic",
-          fontSize: height * 0.95,
-          letterSpacing: "-0.01em",
-          lineHeight: 1,
-          color: ink,
-        }}
-      >
+    <span style={{ display: "inline-flex", alignItems: "center", gap: height * 0.28 }} role="img" aria-label="RaceIQ">
+      <LogoMark size={height} ink={ink} />
+      <span style={{ fontFamily: FONT, fontWeight: 700, fontStyle: "italic", fontSize: height, letterSpacing: "-0.02em", lineHeight: 1, color: ink }}>
         RACE<span style={{ color: DEFAULT_ACCENT }}>IQ</span>
       </span>
     </span>

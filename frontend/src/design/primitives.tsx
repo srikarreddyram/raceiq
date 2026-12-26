@@ -1,280 +1,153 @@
 /**
- * Core primitives — design system template §3. Small, composable, and
- * every one of them reads its colours from tokens.ts, never a literal.
- *
- * Styled after the F1 app: white cards with a soft lift off a light grey
- * page, a coloured stripe down the left edge where a card belongs to
- * something (a team, a compound, a status), and bold caps for labels.
+ * The small shared pieces. Layout lives in global.css; these put the right
+ * markup around it so every page is built the same way: a masthead, then
+ * ruled sections, with method notes folded into <How>.
  */
 
-import type { CSSProperties, ReactNode } from "react";
-import { C, DISPLAY, F, NUM } from "./tokens";
+import type { ReactNode } from "react";
+import { compoundOnDark } from "./tokens";
 
-export function Card({
+/** Page title. `aside` is for a picture (a track outline), and is dropped on phones. */
+export function Masthead({ title, children, aside }: { title: ReactNode; children?: ReactNode; aside?: ReactNode }) {
+  return (
+    <header className="masthead">
+      <div style={{ minWidth: 0 }}>
+        <h1>{title}</h1>
+        {children && <p>{children}</p>}
+      </div>
+      {aside && <div className="aside">{aside}</div>}
+    </header>
+  );
+}
+
+export function Section({
+  title,
+  lede,
+  aside,
+  id,
   children,
-  accent,
-  style,
 }: {
+  title: ReactNode;
+  /** One sentence, only when the reader can't use the section without it. */
+  lede?: ReactNode;
+  aside?: ReactNode;
+  id?: string;
   children: ReactNode;
-  accent?: string;
-  style?: CSSProperties;
 }) {
   return (
-    <div
-      style={{
-        background: C.surface,
-        border: `1px solid ${C.edge}`,
-        // An accent is a left-border stripe, not a full-card fill — the
-        // F1 app's own device for team-coloured cards, and it keeps
-        // saturated colour for the one thing that should draw the eye.
-        borderLeft: accent ? `4px solid ${accent}` : `1px solid ${C.edge}`,
-        borderRadius: 8,
-        boxShadow: "0 1px 2px rgba(21,21,30,0.05), 0 2px 8px rgba(21,21,30,0.04)",
-        ...style,
-      }}
-    >
-      {children}
-    </div>
+    <section className="sec" id={id}>
+      <div className="sec-h">
+        <h2>{title}</h2>
+        {aside}
+      </div>
+      {lede && <p className="lede">{lede}</p>}
+      <div className="sec-b">{children}</div>
+    </section>
   );
 }
 
-/**
- * The eyebrow: small bold uppercase carbon type behind a short accent tab.
- * The tab carries the colour (F1 red, or a team's on team pages) so the
- * accent marks every block without painting every label red — which is
- * what made the first light theme read as a Ferrari site.
- */
-export function SectionLabel({ children, style }: { children: ReactNode; style?: CSSProperties }) {
+/** Where method, caveats and definitions go: one click away, out of the reader's path. */
+export function How({ title = "How this is worked out", children }: { title?: string; children: ReactNode }) {
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        fontFamily: F.mono,
-        fontWeight: 700,
-        fontSize: 11.5,
-        color: C.text,
-        letterSpacing: "0.1em",
-        textTransform: "uppercase",
-        ...style,
-      }}
-    >
-      <span aria-hidden style={{ width: 4, height: 13, background: C.accent, borderRadius: 1, flex: "none" }} />
-      <span>{children}</span>
+    <details className="how">
+      <summary>{title}</summary>
+      <div>{children}</div>
+    </details>
+  );
+}
+
+export function Figures({ small, children }: { small?: boolean; children: ReactNode }) {
+  return <dl className={small ? "figs sm" : "figs"}>{children}</dl>;
+}
+export function Fig({ value, label, unit }: { value: ReactNode; label: ReactNode; unit?: string }) {
+  return (
+    <div className="fig">
+      <dt>{label}</dt>
+      <dd>
+        {value}
+        {unit && <small>{unit}</small>}
+      </dd>
     </div>
   );
 }
 
-export type SegmentedOption = { value: string; label: string };
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      {label}
+      {children}
+    </label>
+  );
+}
 
-/**
- * The two/three-way toggle. The active option is a solid accent pill with
- * bolder type — "which one is active" should be readable from across the
- * room, not just from a slightly different grey.
- */
-export function Segmented({
+export function Tabs<T extends string>({
   options,
   value,
   onChange,
-}: {
-  options: SegmentedOption[];
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div
-      style={{
-        display: "inline-flex",
-        background: C.raised,
-        border: `1px solid ${C.edge}`,
-        borderRadius: 999,
-        padding: 3,
-        gap: 2,
-      }}
-    >
-      {options.map((o) => {
-        const active = o.value === value;
-        return (
-          <button
-            key={o.value}
-            onClick={() => onChange(o.value)}
-            aria-pressed={active}
-            style={{
-              background: active ? C.carbon : "transparent",
-              color: active ? "#fff" : C.dim,
-              border: "none",
-              borderRadius: 999,
-              padding: "6px 16px",
-              cursor: "pointer",
-              fontFamily: F.mono,
-              fontWeight: active ? 700 : 600,
-              fontSize: 11.5,
-              letterSpacing: "0.06em",
-              textTransform: "uppercase",
-              transition: "all 200ms",
-            }}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-const TIERS = [
-  { min: 0.9, color: C.green, label: "Elite" },
-  { min: 0.7, color: "#5E9E1B", label: "Strong" },
-  { min: 0.4, color: C.amber, label: "Average" },
-  { min: 0.2, color: "#D9620B", label: "Below average" },
-  { min: 0, color: C.red, label: "Poor" },
-];
-
-export function tierColor(pct: number | null | undefined): string {
-  if (pct == null || Number.isNaN(pct)) return C.muted;
-  return (TIERS.find((t) => pct >= t.min) ?? TIERS[TIERS.length - 1]).color;
-}
-
-export function tierLabel(pct: number | null | undefined): string {
-  if (pct == null || Number.isNaN(pct)) return "No data";
-  return (TIERS.find((t) => pct >= t.min) ?? TIERS[TIERS.length - 1]).label;
-}
-
-/** A progress/percentile bar's colour IS the data (§9), not a fixed brand colour. */
-export function Bar({
-  pct,
-  color,
-  height = 3,
-}: {
-  pct: number;
-  color?: string;
-  height?: number;
-}) {
-  const clamped = Math.max(0, Math.min(1, Number.isFinite(pct) ? pct : 0));
-  return (
-    <div
-      style={{
-        flex: 1,
-        height,
-        background: C.fill,
-        borderRadius: height / 2,
-        overflow: "hidden",
-      }}
-    >
-      <div
-        style={{
-          width: `${Math.max(2, clamped * 100)}%`,
-          height: "100%",
-          background: color ?? tierColor(clamped),
-          borderRadius: height / 2,
-          transition: "width 300ms",
-        }}
-      />
-    </div>
-  );
-}
-
-/**
- * Shape-matched skeleton, not a generic shimmer bar: the row shape mirrors
- * the REAL row it stands in for, and rows fade toward the bottom, which
- * reads as "more content below" rather than a hard cutoff.
- */
-export function TableSkeleton({ rows = 10, columns = 4 }: { rows?: number; columns?: number }) {
-  return (
-    <Card style={{ overflow: "hidden" }}>
-      {Array.from({ length: rows }).map((_, i) => (
-        <div
-          key={i}
-          style={{
-            display: "flex",
-            gap: 16,
-            padding: "11px 14px",
-            borderBottom: `1px solid ${C.rule}`,
-            alignItems: "center",
-            opacity: 1 - i * (0.6 / rows),
-          }}
-        >
-          <div style={{ width: 22, height: 9, background: C.fill, borderRadius: 2 }} />
-          <div style={{ width: 150, height: 9, background: C.fill, borderRadius: 2 }} />
-          <div style={{ flex: 1 }} />
-          {Array.from({ length: columns }).map((_, j) => (
-            <div key={j} style={{ width: 54, height: 9, background: C.fill, borderRadius: 2 }} />
-          ))}
-        </div>
-      ))}
-    </Card>
-  );
-}
-
-export function EmptyState({ children }: { children: ReactNode }) {
-  return (
-    <div
-      style={{
-        padding: "44px 24px",
-        textAlign: "center",
-        color: C.muted,
-        fontFamily: F.mono,
-        fontWeight: 600,
-        fontSize: 12,
-        letterSpacing: "0.08em",
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** An error state names what a person can actually go check. */
-export function ErrorState({ message }: { message: string }) {
-  return (
-    <Card accent={C.red} style={{ padding: "16px 20px", marginBottom: 16 }}>
-      <div style={{ fontFamily: F.body, fontWeight: 700, fontSize: 15, color: C.text }}>
-        The engine didn't answer
-      </div>
-      <div style={{ fontFamily: F.body, fontSize: 13, color: C.muted, marginTop: 5, lineHeight: 1.6 }}>
-        {message} — check that the RaceIQ API is running (
-        <span style={{ ...NUM, fontSize: 12, color: C.accent }}>uv run uvicorn serving.api.main:app</span>).
-      </div>
-    </Card>
-  );
-}
-
-/** A labelled number, the dashboard's most-repeated atom. */
-export function Stat({
   label,
-  value,
-  unit,
-  color,
-  size = 30,
 }: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
   label: string;
-  value: ReactNode;
-  unit?: string;
-  color?: string;
-  size?: number;
 }) {
   return (
-    <div>
-      <div
-        style={{
-          fontFamily: F.mono,
-          fontWeight: 600,
-          fontSize: 10.5,
-          color: C.faint,
-          letterSpacing: "0.1em",
-          textTransform: "uppercase",
-          marginBottom: 6,
-        }}
-      >
-        {label}
-      </div>
-      <div style={{ display: "flex", alignItems: "baseline", gap: 4 }}>
-        <div style={{ ...DISPLAY, fontWeight: 700, fontSize: size, color: color ?? C.text, lineHeight: 1 }}>
-          {value}
-        </div>
-        {unit && <div style={{ fontFamily: F.mono, fontWeight: 600, fontSize: 11, color: C.faint }}>{unit}</div>}
-      </div>
+    <div className="tabs" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
     </div>
+  );
+}
+
+/** A tyre as the broadcast draws it: black rubber, the compound's colour round the sidewall, its initial. */
+export function Tyre({ compound, size = 26 }: { compound: string; size?: number }) {
+  const colour = compoundOnDark(compound);
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label={compound.toLowerCase()} style={{ flex: "none", display: "block" }}>
+      <title>{compound.toLowerCase()}</title>
+      <circle cx="16" cy="16" r="16" fill="#15151E" />
+      <path d="M8.2 25.3 A12.2 12.2 0 0 1 8.2 6.7 M23.8 6.7 A12.2 12.2 0 0 1 23.8 25.3" fill="none" stroke={colour} strokeWidth="3.2" />
+      <text x="16" y="21.4" textAnchor="middle" fill={colour} fontFamily="'Titillium Web', Arial, sans-serif" fontWeight="700" fontSize="15.5">
+        {compound[0]}
+      </text>
+    </svg>
+  );
+}
+
+/** Loading: blocks the shape of what's coming, so the page doesn't jump when it lands. */
+export function Skeleton({ heights = [180, 60, 220] }: { heights?: number[] }) {
+  return (
+    <div aria-busy="true" aria-label="Loading" style={{ display: "flex", flexDirection: "column", gap: 18, marginTop: 18 }}>
+      {heights.map((h, i) => (
+        <div key={i} className="sk" style={{ height: h, animationDelay: `${i * 0.12}s` }} />
+      ))}
+    </div>
+  );
+}
+
+export function Empty({ children }: { children: ReactNode }) {
+  return <p className="empty">{children}</p>;
+}
+
+/** An error names what the reader can go and check. */
+export function ErrorState({ message }: { message: string }) {
+  const offline = message.startsWith("Could not reach");
+  return (
+    <div className="error" role="alert">
+      <b>{offline ? "The RaceIQ API isn't answering" : "That didn't work"}</b>
+      {offline ? "Start it with: uv run uvicorn serving.api.main:app" : message}
+    </div>
+  );
+}
+
+export function KeyItem({ colour, shape = "dot", children }: { colour: string; shape?: "dot" | "line" | "dash"; children: ReactNode }) {
+  return (
+    <span>
+      <i className={shape === "dot" ? undefined : shape} style={{ background: colour, borderTopColor: colour }} />
+      {children}
+    </span>
   );
 }

@@ -1,256 +1,203 @@
 /**
- * Car — one page per team and season: where the car is fast (straight-line
- * speed against overall pace, and why), what its inferred characteristics
- * are, and how it treats its tyres. It merges what used to be separate
- * Car Profile and Tyre views, under one team picker.
+ * Cars: one page per team and season. Where the car makes its lap time, what
+ * the data can say about its character, and how it treats its tyres.
  *
- * The speed section's map places every team on two axes that together say
- * where a car makes its lap time: speed-trap km/h against the field (power
- * against drag) and race pace against the field. The selected team is the
- * only coloured mark; the rest are grey and labelled, so identity never
- * rests on eleven livery colours.
+ * The map puts every team on two axes: speed-trap km/h against the field and
+ * race pace against the field. The chosen team is the only coloured mark; the
+ * rest are grey and named, so nobody has to tell eleven liveries apart.
  */
 
-import { useMemo, useState } from "react";
-import { Bar, BarChart, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useMemo } from "react";
+import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../../api/client";
 import type { SpeedProfile, TeamSpeed } from "../../api/types";
 import { useAsync } from "../../api/useAsync";
-import { Card, EmptyState, SectionLabel, Stat, TableSkeleton } from "../../design/primitives";
+import { Empty, ErrorState, Fig, Figures, How, Masthead, Section, Skeleton } from "../../design/primitives";
+import { Sized } from "../../design/Sized";
 import { accentVars, teamAccent } from "../../design/theme";
-import { C, DISPLAY, F } from "../../design/tokens";
-import { AXIS_LINE, AXIS_TICK, GRID_STROKE, TOOLTIP_STYLE } from "../components/chartStyle";
+import { C, svgText } from "../../design/tokens";
+import { roundOf, signed, teamName } from "../../lib/names";
+import { AXIS_LINE, AXIS_TICK, GRID_STROKE, TOOLTIP_STYLE, everyNth, niceAxis } from "../components/chartStyle";
 import { TeamPicker, useTeamSelection } from "../components/TeamPicker";
 import { CarProfileSection } from "./CarProfileView";
 import { TyreSection } from "./TyreView";
 
-const kph = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}`;
-const secs = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
+type Label = { x: number; y: number; anchor: "start" | "end" | "middle" };
+type Box = { x0: number; x1: number; y0: number; y1: number };
+const hit = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
-function CharacterMap({ data, teamId }: { data: SpeedProfile; teamId: string }) {
-  const W = 620;
-  const H = 400;
-  const pad = { l: 56, r: 20, t: 20, b: 44 };
-  const xs = data.teams.map((t) => t.top_speed_delta_kph);
-  const ys = data.teams.map((t) => t.pace_delta_s);
-  const xMax = Math.max(4, ...xs.map(Math.abs)) * 1.15;
-  const yMax = Math.max(0.3, ...ys.map(Math.abs)) * 1.15;
-  const x = (v: number) => pad.l + ((v + xMax) / (2 * xMax)) * (W - pad.l - pad.r);
-  // Faster (negative pace delta) plots UP.
-  const y = (v: number) => pad.t + ((v + yMax) / (2 * yMax)) * (H - pad.t - pad.b);
-  const sorted = [...data.teams].sort((a, b) => (a.team_id === teamId ? 1 : 0) - (b.team_id === teamId ? 1 : 0));
+/** Put each name beside its dot, on whichever side is on the chart and free of other names and dots. */
+function placeLabels(points: { id: string; text: string; x: number; y: number }[], left: number, right: number): Map<string, Label> {
+  const taken: Box[] = points.map((p) => ({ x0: p.x - 8, x1: p.x + 8, y0: p.y - 8, y1: p.y + 8 }));
+  const out = new Map<string, Label>();
+  points.forEach((p, i) => {
+    const w = p.text.length * 7.4;
+    const options: Label[] = [
+      { x: p.x + 12, y: p.y + 5, anchor: "start" },
+      { x: p.x - 12, y: p.y + 5, anchor: "end" },
+      { x: p.x, y: p.y - 13, anchor: "middle" },
+      { x: p.x, y: p.y + 24, anchor: "middle" },
+      { x: p.x + 10, y: p.y - 11, anchor: "start" },
+      { x: p.x + 10, y: p.y + 21, anchor: "start" },
+    ];
+    const box = (l: Label): Box => {
+      const x0 = l.anchor === "start" ? l.x : l.anchor === "end" ? l.x - w : l.x - w / 2;
+      return { x0, x1: x0 + w, y0: l.y - 12, y1: l.y + 4 };
+    };
+    const fits = options.filter((l) => box(l).x0 >= left && box(l).x1 <= right);
+    const best = fits.find((l) => !taken.some((t, j) => j !== i && hit(box(l), t))) ?? fits[0] ?? options[0];
+    taken.push(box(best));
+    out.set(p.id, best);
+  });
+  return out;
+}
 
-  // Keep labels from landing on each other: walk the points top to bottom
-  // and push a label down whenever it would overlap one already placed.
-  const labelY = new Map<string, number>();
-  const placed: { x: number; y: number }[] = [];
-  for (const t of [...data.teams].sort((a, b) => y(a.pace_delta_s) - y(b.pace_delta_s))) {
-    const px = x(t.top_speed_delta_kph);
-    let py = y(t.pace_delta_s) + 4;
-    while (placed.some((q) => Math.abs(q.x - px) < 90 && Math.abs(q.y - py) < 15)) py += 15;
-    placed.push({ x: px, y: py });
-    labelY.set(t.team_id, py);
-  }
-
-  const quadrant = (label: string, qx: number, qy: number, anchor: "start" | "end") => (
-    <text x={qx} y={qy} textAnchor={anchor} fill={C.faint} fontFamily={F.mono} fontWeight={700} fontSize={11} letterSpacing="0.08em">
-      {label}
-    </text>
-  );
+function SpeedMap({ W, data, teamId }: { W: number; data: SpeedProfile; teamId: string }) {
+  const small = W < 520;
+  const H = small ? 400 : 470;
+  const pad = { l: small ? 46 : 58, r: small ? 6 : 24, t: 14, b: 48 };
+  const xAxis = niceAxis(Math.min(...data.teams.map((t) => t.top_speed_delta_kph), -2) - 0.5, Math.max(...data.teams.map((t) => t.top_speed_delta_kph), 2) + 0.5, small ? 3 : 6);
+  const yAxis = niceAxis(Math.min(...data.teams.map((t) => t.pace_delta_s), -0.4) - 0.1, Math.max(...data.teams.map((t) => t.pace_delta_s), 0.4) + 0.1, 6);
+  const x = (v: number) => pad.l + ((v - xAxis.domain[0]) / (xAxis.domain[1] - xAxis.domain[0])) * (W - pad.l - pad.r);
+  // Quicker (a negative gap) plots up.
+  const y = (v: number) => pad.t + ((v - yAxis.domain[0]) / (yAxis.domain[1] - yAxis.domain[0])) * (H - pad.t - pad.b);
+  const points = data.teams.map((t) => ({ id: t.team_id, text: teamName(t.team_id), x: x(t.top_speed_delta_kph), y: y(t.pace_delta_s) }));
+  const labels = placeLabels([...points].sort((a, b) => (a.id === teamId ? -1 : b.id === teamId ? 1 : a.y - b.y)), pad.l + 4, W);
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }} role="img" aria-label="Straight-line speed against race pace, every team">
-      <line x1={x(0)} x2={x(0)} y1={pad.t} y2={H - pad.b} stroke={C.line} strokeDasharray="4 4" />
-      <line x1={pad.l} x2={W - pad.r} y1={y(0)} y2={y(0)} stroke={C.line} strokeDasharray="4 4" />
-      {quadrant("QUICK EVERYWHERE", W - pad.r - 4, pad.t + 12, "end")}
-      {quadrant("WINS THE CORNERS", pad.l + 4, pad.t + 12, "start")}
-      {quadrant("STRAIGHT-LINE CAR", W - pad.r - 4, H - pad.b - 8, "end")}
-      {quadrant("DOWN ON BOTH", pad.l + 4, H - pad.b - 8, "start")}
-      {sorted.map((t) => {
-        const on = t.team_id === teamId;
+    <svg width={W} height={H} style={{ display: "block" }} role="img" aria-label="Straight-line speed against race pace for every team">
+      {xAxis.ticks.map((t) => (
+        <g key={t}>
+          <line x1={x(t)} x2={x(t)} y1={pad.t} y2={H - pad.b} stroke={t === 0 ? C.edge : C.rule} strokeWidth={t === 0 ? 2 : 1} />
+          <text x={x(t)} y={H - pad.b + 18} textAnchor="middle" fill={C.ink3} style={svgText(13)}>
+            {t === 0 ? "Field" : signed(t, xAxis.digits)}
+          </text>
+        </g>
+      ))}
+      {yAxis.ticks.map((t) => (
+        <g key={t}>
+          <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke={t === 0 ? C.edge : C.rule} strokeWidth={t === 0 ? 2 : 1} />
+          <text x={pad.l - 10} y={y(t) + 5} textAnchor="end" fill={C.ink3} style={svgText(13)}>
+            {t === 0 ? "Field" : `${signed(t, yAxis.digits)} s`}
+          </text>
+        </g>
+      ))}
+      {points.map((p) => {
+        const on = p.id === teamId;
+        const label = labels.get(p.id)!;
         return (
-          <g key={t.team_id}>
-            <circle
-              cx={x(t.top_speed_delta_kph)}
-              cy={y(t.pace_delta_s)}
-              r={on ? 9 : 6}
-              fill={on ? "var(--rq-accent)" : C.inactive}
-              stroke={C.surface}
-              strokeWidth={2}
-            />
-            <text
-              x={x(t.top_speed_delta_kph) + (on ? 13 : 10)}
-              y={labelY.get(t.team_id)}
-              fill={on ? C.text : C.muted}
-              fontFamily={F.body}
-              fontWeight={on ? 700 : 600}
-              fontSize={on ? 14 : 12}
-            >
-              {t.name.replace(/ F1 Team$/, "")}
+          <g key={p.id}>
+            <circle cx={p.x} cy={p.y} r={on ? 8 : 6} fill={on ? "var(--rq-accent)" : C.mark} stroke={C.paper} strokeWidth={2} />
+            <text x={label.x} y={label.y} textAnchor={label.anchor} fill={on ? C.ink : C.ink2} style={svgText(on ? 15 : 14, on ? 700 : 400)}>
+              {p.text}
             </text>
           </g>
         );
       })}
-      <text x={(pad.l + W - pad.r) / 2} y={H - 8} textAnchor="middle" fill={C.faint} fontFamily={F.mono} fontWeight={700} fontSize={11}>
-        SPEED TRAP VS FIELD (KM/H) →  FASTER ON THE STRAIGHTS
+      <text x={(pad.l + W - pad.r) / 2} y={H - 5} textAnchor="middle" fill={C.ink3} style={svgText(13)}>
+        Speed trap against the field, km/h
       </text>
-      <text transform={`translate(16 ${(pad.t + H - pad.b) / 2}) rotate(-90)`} textAnchor="middle" fill={C.faint} fontFamily={F.mono} fontWeight={700} fontSize={11}>
-        RACE PACE VS FIELD →  FASTER OVER A LAP
-      </text>
-      {[-xMax * 0.66, 0, xMax * 0.66].map((v) => (
-        <text key={v} x={x(v)} y={H - pad.b + 16} textAnchor="middle" fill={C.faint} fontFamily={F.num} fontSize={11}>
-          {kph(v)}
-        </text>
-      ))}
-      {[-yMax * 0.66, yMax * 0.66].map((v) => (
-        <text key={v} x={pad.l - 8} y={y(v) + 4} textAnchor="end" fill={C.faint} fontFamily={F.num} fontSize={11}>
-          {secs(v)}s
-        </text>
-      ))}
     </svg>
   );
 }
 
-function SpeedSection({ season, teamId, teamName }: { season: number; teamId: string; teamName: string }) {
-  const speed = useAsync(() => api.speed(season), [season], season >= 2023);
-  const team: TeamSpeed | undefined = speed.data?.teams.find((t) => t.team_id === teamId);
-  const bars = useMemo(
-    () => (team?.by_race ?? []).map((r) => ({ race: `R${r.race_id.split("_")[1]}`, delta: r.trap_delta_kph, circuit: r.circuit_name, kph: r.trap_kph })),
-    [team],
-  );
-
-  if (season < 2023) {
-    return (
-      <Card style={{ padding: "18px 20px" }}>
-        <EmptyState>SPEED-TRAP DATA STARTS IN 2023 — PICK A SEASON FROM 2023 ON</EmptyState>
-      </Card>
-    );
-  }
-  if (speed.loading) return <TableSkeleton rows={6} columns={3} />;
-  if (speed.error || !speed.data) return <EmptyState>{(speed.error ?? "No speed data").toUpperCase()}</EmptyState>;
-
+function TrapByRace({ team }: { team: TeamSpeed }) {
+  const bars = useMemo(() => team.by_race.map((r) => ({ race: roundOf(r.race_id), delta: r.trap_delta_kph, circuit: r.circuit_name, kph: r.trap_kph })), [team]);
+  const axis = niceAxis(Math.min(0, ...bars.map((b) => b.delta)), Math.max(0, ...bars.map((b) => b.delta)), 4);
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
-      <Card style={{ padding: "18px 20px" }}>
-        <SectionLabel style={{ marginBottom: 4 }}>Where every car makes its lap time</SectionLabel>
-        <div style={{ fontFamily: F.body, fontSize: 12.5, color: C.muted, lineHeight: 1.55, marginBottom: 8 }}>
-          {speed.data.races} races of {season}, green-flag laps only, each race compared within itself so circuits cancel out.
-          Top speed is power against drag — nobody publishes the power itself.
-        </div>
-        <CharacterMap data={speed.data} teamId={teamId} />
-      </Card>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-        <Card accent="var(--rq-accent)" style={{ padding: "18px 20px" }}>
-          <SectionLabel style={{ marginBottom: 12 }}>{teamName} — the reading</SectionLabel>
-          {team ? (
-            <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14 }}>
-                <Stat label="Speed trap vs field" value={kph(team.top_speed_delta_kph)} unit="km/h" size={26} />
-                <Stat label="Typical trap speed" value={team.median_trap_kph.toFixed(0)} unit="km/h" size={26} />
-                <Stat label="Race pace vs field" value={secs(team.pace_delta_s)} unit="s/lap" size={26} />
-              </div>
-              <div style={{ fontFamily: F.body, fontSize: 14, color: C.text, lineHeight: 1.6, marginTop: 14 }}>{team.reading}</div>
-              {team.top_speed_ci95 && (
-                <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, marginTop: 8 }}>
-                  95% interval on the speed-trap gap: {kph(team.top_speed_ci95[0])} to {kph(team.top_speed_ci95[1])} km/h over {team.races} races.
-                </div>
-              )}
-            </>
-          ) : (
-            <EmptyState>NO SPEED-TRAP LAPS FOR THIS TEAM IN {season}</EmptyState>
-          )}
-        </Card>
-        {team && (
-          <Card style={{ padding: "18px 20px" }}>
-            <SectionLabel style={{ marginBottom: 8 }}>Straight-line gap, race by race</SectionLabel>
-            <ResponsiveContainer width="100%" height={190}>
-              <BarChart data={bars} margin={{ top: 6, right: 6, bottom: 0, left: -10 }}>
-                <XAxis dataKey="race" tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} />
-                <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} width={40} />
-                <ReferenceLine y={0} stroke={C.line} />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  cursor={{ fill: C.fill }}
-                  labelFormatter={(_, payload) => payload?.[0]?.payload?.circuit ?? ""}
-                  formatter={(v, _n, item) => [`${kph(Number(v))} km/h (${item?.payload?.kph} km/h)`, "vs field"]}
-                />
-                <Bar dataKey="delta" radius={[3, 3, 3, 3]} isAnimationActive={false}>
-                  {bars.map((b) => (
-                    <Cell key={b.race} fill={b.delta >= 0 ? "var(--rq-accent)" : C.inactive} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-            <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, marginTop: 4, lineHeight: 1.5 }}>
-              Low-drag circuits (Monza, Las Vegas, Baku) show the biggest straight-line gaps; tight ones barely separate the cars.
-            </div>
-          </Card>
-        )}
-      </div>
-    </div>
+    <ResponsiveContainer width="100%" height={210}>
+      <BarChart data={bars} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
+        <CartesianGrid stroke={GRID_STROKE} vertical={false} />
+        <XAxis dataKey="race" tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} interval={everyNth(bars.length, 9)} />
+        <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} width={34} ticks={axis.ticks} domain={axis.domain} tickFormatter={(v: number) => signed(v, axis.digits)} />
+        <ReferenceLine y={0} stroke={C.ink} />
+        <Tooltip
+          contentStyle={TOOLTIP_STYLE}
+          cursor={{ fill: C.wash }}
+          labelFormatter={(_, payload) => payload?.[0]?.payload?.circuit ?? ""}
+          formatter={(v, _n, item) => [`${signed(Number(v), 1)} km/h (${item?.payload?.kph} at the trap)`, "Against the field"]}
+        />
+        <Bar dataKey="delta" isAnimationActive={false}>
+          {bars.map((b) => (
+            <Cell key={b.race} fill={b.delta >= 0 ? "var(--rq-accent)" : C.mark} />
+          ))}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
   );
 }
 
-const SECTIONS = [
-  { id: "speed", label: "Speed" },
-  { id: "characteristics", label: "Characteristics" },
-  { id: "tyres", label: "Tyres" },
-];
+function SpeedSection({ season, teamId }: { season: number; teamId: string }) {
+  const speed = useAsync(() => api.speed(season), [season], season >= 2023);
+  const data = speed.data?.season === season ? speed.data : null;
+  const team = data?.teams.find((t) => t.team_id === teamId);
+  const title = "Where the lap time comes from";
+
+  if (season < 2023) {
+    return (
+      <Section title={title}>
+        <Empty>Speed-trap data starts in 2023. Pick a later season to see this.</Empty>
+      </Section>
+    );
+  }
+  if (speed.error) return <ErrorState message={speed.error} />;
+  if (!data) return <Skeleton heights={[440]} />;
+
+  return (
+    <Section title={title} lede="Up is quicker over a race lap; right is quicker on the straights.">
+      <div className="split wide-left" style={{ alignItems: "start", rowGap: 28 }}>
+        <Sized>{(w) => <SpeedMap W={w} data={data} teamId={teamId} />}</Sized>
+        {team ? (
+          <div>
+            <Figures small>
+              <Fig value={signed(team.pace_delta_s, 2)} unit="s a lap" label="Race pace against the field" />
+              <Fig value={signed(team.top_speed_delta_kph, 1)} unit="km/h" label="Speed trap against the field" />
+            </Figures>
+            <p style={{ marginTop: 16, fontSize: 16, maxWidth: "56ch" }}>{team.reading.split(" 2026 cars have ")[0]}</p>
+            <h3 style={{ marginTop: 24 }}>Speed trap, race by race</h3>
+            <TrapByRace team={team} />
+            <How>
+              <p>
+                {data.races} races, green-flag laps only, and each race compared with itself so circuits cancel out.
+                {team.top_speed_ci95 &&
+                  ` The 95% range on this car's speed-trap gap is ${signed(team.top_speed_ci95[0], 1)} to ${signed(team.top_speed_ci95[1], 1)} km/h.`}
+              </p>
+              <p>
+                Top speed is power against drag, and nobody publishes the power on its own.
+                {season >= 2026 && " In 2026 it's also about when a car spends its battery, with active aero, a near-even split between engine and electric power, and no DRS."}
+              </p>
+            </How>
+          </div>
+        ) : (
+          <Empty>No speed-trap laps for this team in {season}.</Empty>
+        )}
+      </div>
+    </Section>
+  );
+}
 
 export function CarView() {
   const team = useTeamSelection();
-  const [, setJump] = useState(0);
-
   return (
     <div style={accentVars(teamAccent(team.teamId || null))}>
-      <SectionLabel>Car</SectionLabel>
-      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 16, flexWrap: "wrap" }}>
-        <h1 style={{ ...DISPLAY, fontSize: 38, margin: "8px 0 18px" }}>
-          {team.teamName || "Car"} <span style={{ color: C.faint, fontWeight: 700 }}>{team.season}</span>
-        </h1>
-        <div style={{ display: "flex", gap: 6 }}>
-          {SECTIONS.map((s) => (
-            <a
-              key={s.id}
-              href={`#${s.id}`}
-              onClick={() => setJump((n) => n + 1)}
-              style={{
-                fontFamily: F.mono,
-                fontWeight: 700,
-                fontSize: 12,
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
-                color: C.dim,
-                textDecoration: "none",
-                border: `1px solid ${C.edge}`,
-                borderRadius: 999,
-                padding: "6px 14px",
-                background: C.surface,
-              }}
-            >
-              {s.label}
-            </a>
-          ))}
-        </div>
-      </div>
-
+      <Masthead
+        title={
+          <>
+            <span className="flash" aria-hidden />
+            {team.teamName || " "} <span style={{ color: C.ink3 }}>{team.season}</span>
+          </>
+        }
+      />
       <TeamPicker state={team} />
-
-      {team.ready && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 30 }}>
-          <section id="speed" style={{ scrollMarginTop: 90 }}>
-            <SpeedSection season={team.season} teamId={team.teamId} teamName={team.teamName} />
-          </section>
-          <section id="characteristics" style={{ scrollMarginTop: 90 }}>
-            <SectionLabel style={{ marginBottom: 12 }}>Inferred characteristics</SectionLabel>
-            <CarProfileSection team={team} />
-          </section>
-          <section id="tyres" style={{ scrollMarginTop: 90 }}>
-            <SectionLabel style={{ marginBottom: 12 }}>Tyres</SectionLabel>
-            <TyreSection team={team} />
-          </section>
-        </div>
+      {team.error && <ErrorState message={team.error} />}
+      {team.ready ? (
+        <>
+          <SpeedSection season={team.season} teamId={team.teamId} />
+          <CarProfileSection team={team} />
+          <TyreSection team={team} />
+        </>
+      ) : (
+        !team.error && <Skeleton heights={[440, 300]} />
       )}
     </div>
   );

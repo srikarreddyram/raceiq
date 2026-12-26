@@ -1,85 +1,66 @@
 /**
- * Design tokens — one object per concern, imported everywhere instead of
- * re-typed. A page that reaches for `C.bg` and `F.mono` instead of a hex
- * string and "monospace" cannot drift from the system by typo.
+ * Design tokens for anything that can't be a class: SVG marks, recharts
+ * props, and one-off inline styles. The same values are declared as custom
+ * properties in global.css, which also holds the layout rules.
  *
- * The palette is themed after the official F1 app: light surfaces, carbon
- * text and chrome, F1 red as the brand accent, constructor colours for
- * anything team-scoped (see theme.ts). It replaced a near-black, gold
- * palette that read as too dark and moody for a sport this loud. The
- * design system template's PATTERNS are unchanged — only its values are.
- *
- * Every translucent colour is a tint of carbon (#15151E), not of black or
- * white, so rules and fills sit in the same colour family as the text.
+ * Look: the official F1 app's light surfaces and carbon type, F1 red only
+ * where something is active, constructor colours only for team-scoped marks.
  */
 
 import type { CSSProperties } from "react";
 
 export const C = {
-  bg: "#F2F2F4", // page background — the F1 app's light grey, not white, so white cards lift off it
-  surface: "#FFFFFF", // card background
-  raised: "#F6F6F8", // an input or nested panel inside a card
-  carbon: "#15151E", // F1's carbon black — primary text and dark chrome
-  rule: "rgba(21,21,30,0.07)", // hairline dividers
-  edge: "rgba(21,21,30,0.12)", // card and control borders
-  line: "rgba(21,21,30,0.24)", // zero lines, reference lines, crosshairs
-  fill: "rgba(21,21,30,0.06)", // neutral fills — bar tracks, ranges, row hover
-  inactive: "#B8B8C2", // marks that aren't the point of the chart
-  text: "#15151E", // primary text
-  dim: "rgba(21,21,30,0.74)", // secondary text
-  faint: "rgba(21,21,30,0.52)", // tertiary text, axis ticks
-  muted: "#63636E", // captions, disabled states
-  accent: "var(--rq-accent)", // the ACTIVE accent — F1 red by default, a team's colour on team pages
-  hover: "var(--rq-hover)", // accent tint for hover / selected fills
-  red: "#C8102E", // danger / not classified — always shipped with a symbol and a word
-  amber: "#D98E04", // warning — the yellow flag
-  green: "#0B8A4B", // good / positions gained — dark enough to read on white
+  paper: "#FFFFFF",
+  wash: "#F3F3F5", // selected rows, chart bands
+  rule: "#E3E3E8", // hairlines and gridlines
+  edge: "#C9C9D1", // control borders, axis lines
+  mark: "#B4B4BF", // marks that aren't the point of the chart
+  ink: "#15151E", // F1's carbon
+  ink2: "#44444F", // secondary text
+  ink3: "#6A6A75", // labels and axis ticks; 5:1 on white
+  accent: "var(--rq-accent)", // F1 red, or a team's colour inside accentVars()
+  red: "#C8102E", // bad, always with a word beside it
+  amber: "#9A6200", // caution text; dark enough to read on white
+  green: "#0B7A43", // good
 } as const;
 
-export const F = {
-  display: "'Titillium Web', 'Arial Narrow', sans-serif", // F1's longtime brand face; see DISPLAY
-  body: "'Titillium Web', sans-serif",
-  mono: "'Titillium Web', sans-serif", // labels and eyebrows: the F1 app sets these in its sans, in caps
-  num: "'Roboto Mono', monospace", // numbers that line up in columns
-} as const;
+/** One family for everything. Titillium's digits are all the same width, so columns line up without a mono face. */
+export const FONT = "'Titillium Web', 'Segoe UI', Arial, sans-serif";
+
+export const svgText = (size = 13, weight = 400): CSSProperties => ({ fontFamily: FONT, fontSize: size, fontWeight: weight });
 
 /**
- * Headlines and big numbers. Titillium has real weights, unlike the
- * single-weight display face it replaced, so the weight and caps have to
- * be asked for — every display use spreads this rather than setting
- * `fontFamily: F.display` alone.
+ * Pirelli's colours, adjusted to read on white: the medium is a deeper
+ * yellow and the hard a mid grey. Validated with the dataviz palette script;
+ * the medium sits just under 3:1, so charts that use these name their series.
  */
-export const DISPLAY: CSSProperties = {
-  fontFamily: F.display,
-  fontWeight: 900,
-  textTransform: "uppercase",
-  letterSpacing: "0.005em",
-};
-
-/**
- * Numerals in a mono face still aren't guaranteed to line up in columns
- * unless you ask for it explicitly.
- */
-export const NUM: CSSProperties = {
-  fontFamily: F.num,
-  fontVariantNumeric: "tabular-nums",
-};
-
-/** Compound colours — the one place F1 domain meaning overrides the palette. */
-// Pirelli's red / yellow / white, adjusted to read on a white card: the
-// medium is a deeper yellow and the hard a mid grey (white on white is
-// invisible). Validated with the dataviz palette script — CVD and
-// normal-vision separation pass; the medium sits just under 3:1 contrast,
-// so charts using these direct-label their series.
 export const COMPOUND_COLORS: Record<string, string> = {
   SOFT: "#D6231E",
   MEDIUM: "#C28F00",
   HARD: "#7C7C86",
   INTERMEDIATE: "#1E9E4A",
   WET: "#1F5FD1",
+  // 2018 had three more dry compounds, all softer than the soft.
+  SUPERSOFT: "#D9661F",
+  ULTRASOFT: "#7A3FC4",
+  HYPERSOFT: "#D13F86",
+};
+
+/** The colours as Pirelli prints them, for use on carbon: the strategy strip and the tyre badge. */
+export const COMPOUND_ON_DARK: Record<string, string> = {
+  SOFT: "#FF4A3D",
+  MEDIUM: "#FFD12E",
+  HARD: "#FFFFFF",
+  INTERMEDIATE: "#49C96D",
+  WET: "#5AA2FF",
+  SUPERSOFT: "#FF9552",
+  ULTRASOFT: "#B98AFF",
+  HYPERSOFT: "#FF8FC4",
 };
 
 export function compoundColor(compound: string | null | undefined): string {
-  if (!compound) return C.muted;
-  return COMPOUND_COLORS[compound.toUpperCase()] ?? C.muted;
+  return (compound && COMPOUND_COLORS[compound.toUpperCase()]) || C.ink3;
+}
+export function compoundOnDark(compound: string | null | undefined): string {
+  return (compound && COMPOUND_ON_DARK[compound.toUpperCase()]) || C.mark;
 }

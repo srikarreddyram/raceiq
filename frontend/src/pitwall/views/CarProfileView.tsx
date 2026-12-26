@@ -1,17 +1,12 @@
 /**
- * Car Profile View — PRD Section 13.2: the team's inferred car
- * characteristics with confidence intervals, how they settled over the
- * season, and the tyre-temperature picture.
+ * What kind of car is it: eight traits inferred from its races this season
+ * (car_profiles/), each with its 95% range.
  *
- * Each characteristic is one row of a forest plot, on its own scale
- * (units differ row to row): the grey band is the spread of the whole grid,
- * the tick is the grid mean, and the team-coloured dot and whisker are this car and
- * its 95% interval. A whisker that spans most of the band means the data
- * can't yet tell this car apart from the field — early in a season, that
- * is most of them, and the view says so instead of ranking noise.
- *
- * Manually seeded priors (PRD 8.1 Layer 2) aren't ingested; the card for
- * them states that rather than showing invented values.
+ * Every row has its own scale because the units differ. The grey band is the
+ * spread of the whole grid and the tick its average; the dot and line are this
+ * car and its range. A trait is only drawn in the team's colour when that
+ * range clears the grid's average. Most don't, and staying grey is the honest
+ * way to show it, rather than ranking noise.
  */
 
 import { useState } from "react";
@@ -29,343 +24,216 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../../api/client";
-import { accentVars, teamAccent } from "../../design/theme";
 import type { CarCharacteristic, CarProfile } from "../../api/types";
 import { useAsync } from "../../api/useAsync";
-import { Card, EmptyState, ErrorState, SectionLabel, Stat, TableSkeleton } from "../../design/primitives";
-import { C, DISPLAY, F, NUM } from "../../design/tokens";
-import { ACCENT, AXIS_LINE, AXIS_TICK, GRID_STROKE, TOOLTIP_STYLE } from "../components/chartStyle";
-import type { useTeamSelection } from "../components/TeamPicker";
+import { Empty, ErrorState, How, Section, Skeleton } from "../../design/primitives";
+import { C } from "../../design/tokens";
+import { count, roundOf, signed } from "../../lib/names";
+import { ACCENT, AXIS_LINE, AXIS_TICK, GRID_STROKE, TOOLTIP_STYLE, everyNth, niceAxis } from "../components/chartStyle";
+import type { TeamSelection } from "../components/TeamPicker";
 
-function fmt(value: number | null | undefined, unit: string): string {
-  if (value == null) return "—";
-  const digits = unit === "r" ? 2 : unit === "s/lap" ? 3 : 2;
-  return `${value > 0 && unit !== "places" ? "+" : ""}${value.toFixed(digits)}`;
+/** The traits in the words you'd use to describe a car, and what the number is. */
+const TRAITS: Record<string, { name: string; what: string }> = {
+  tyre_warmup_rate: { name: "Tyre warm-up", what: "Pace on the first three laps of a stint against laps 4 to 10. Lower gets its tyres working sooner." },
+  cold_tyre_pace_loss: { name: "Out-lap", what: "Seconds lost on the lap out of the pits against the lap after it, pit exit included. Lower is better." },
+  downforce_proxy: { name: "Middle-sector bias", what: "Pace in sector 2 against sectors 1 and 3. Below zero is relatively stronger in sector 2, often the twisty one." },
+  degradation_vs_field: { name: "Tyre wear", what: "How fast lap times fall away in a stint, against the field in the same race. Lower is kinder to its tyres." },
+  safety_car_restart_pace: { name: "Safety-car restarts", what: "Pace on the first lap after a safety car against its own normal pace. Lower switches its tyres back on faster." },
+  undercut_vulnerability: { name: "Places lost at a stop", what: "Positions lost from the lap of a stop to three laps later." },
+  tyre_temp_sensitivity: { name: "Trouble in the heat", what: "Whether its tyre wear gets worse, against the field, when the track is hot. Above zero means yes." },
+  aero_sensitivity: { name: "Trouble in the wind", what: "Whether its lap times get more erratic when it's windy. Above zero means yes." },
+};
+const nameOf = (c: CarCharacteristic) => TRAITS[c.key]?.name ?? c.label;
+
+const digitsOf = (c: CarCharacteristic) => (c.unit === "s/lap" ? 3 : 2);
+const unitOf = (c: CarCharacteristic) => ({ "s/lap": "s per lap", s: "s", places: "places", r: "correlation" })[c.unit] ?? c.unit;
+
+/** Does this car's range clear the grid's average? */
+const isDistinct = (c: CarCharacteristic) =>
+  c.ci95 != null && c.field_mean != null && (c.ci95[0] > c.field_mean || c.ci95[1] < c.field_mean);
+
+function verdict(c: CarCharacteristic): string {
+  if (c.value == null) return "Not enough laps";
+  if (!isDistinct(c)) return "Can't tell it from the field";
+  if (c.rank != null) return c.rank === 1 ? `Best of ${c.teams_ranked}` : `${c.rank} of ${c.teams_ranked}`;
+  return c.value > (c.field_mean ?? 0) ? "Above the field" : "Below the field";
 }
 
-/** Can the data tell this car apart from the grid mean yet? */
-function isDistinct(c: CarCharacteristic): boolean {
-  return c.ci95 != null && c.field_mean != null && (c.ci95[0] > c.field_mean || c.ci95[1] < c.field_mean);
-}
-
-function ForestRow({
-  c,
-  active,
-  onSelect,
-}: {
-  c: CarCharacteristic;
-  active: boolean;
-  onSelect: () => void;
-}) {
-  const [hover, setHover] = useState(false);
+function TraitRow({ c, active, onSelect }: { c: CarCharacteristic; active: boolean; onSelect: () => void }) {
   const values = [c.field_min, c.field_max, c.value, ...(c.ci95 ?? [])].filter((v): v is number => v != null);
-  const lo = Math.min(...values, 0);
-  const hi = Math.max(...values, 0);
-  const pad = (hi - lo) * 0.08 || 1;
-  const W = 360;
-  const x = (v: number) => ((v - (lo - pad)) / (hi - lo + 2 * pad)) * W;
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const at = (v: number) => `${2 + ((v - lo) / (hi - lo || 1)) * 96}%`;
+  const wide = (a: number, b: number) => `${((b - a) / (hi - lo || 1)) * 96}%`;
   const distinct = isDistinct(c);
-
+  const colour = distinct ? ACCENT : C.ink3;
   return (
-    <button
-      onClick={onSelect}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        display: "grid",
-        gridTemplateColumns: "150px 1fr 128px",
-        alignItems: "center",
-        gap: 16,
-        width: "100%",
-        padding: "12px 14px",
-        background: active ? C.hover : hover ? C.fill : "transparent",
-        border: "none",
-        borderLeft: `2px solid ${active ? C.accent : "transparent"}`,
-        borderBottom: `1px solid ${C.rule}`,
-        cursor: "pointer",
-        textAlign: "left",
-        position: "relative",
-      }}
-    >
-      <div>
-        <div style={{ fontFamily: F.body, fontSize: 13, color: C.text }}>{c.label}</div>
-        <div style={{ fontFamily: F.mono, fontSize: 9, color: C.faint, letterSpacing: "0.12em", marginTop: 3 }}>
-          {c.unit.toUpperCase()} · N={c.n}
+    <tr className={active ? "pick on" : "pick"} onClick={onSelect} style={active ? { background: C.wash } : undefined}>
+      <td style={{ paddingLeft: 10 }}>
+        <button type="button" className="link" style={{ textDecoration: "none", fontWeight: "inherit" }} aria-pressed={active}>
+          {nameOf(c)}
+        </button>
+        <div className="phone-only sub" style={{ fontSize: 13 }}>
+          {verdict(c)}
         </div>
-      </div>
-
-      <svg viewBox={`0 0 ${W} 28`} style={{ width: "100%", height: 28 }} aria-hidden>
-        {c.field_min != null && c.field_max != null && (
-          <rect
-            x={x(c.field_min)}
-            y={10}
-            width={Math.max(x(c.field_max) - x(c.field_min), 2)}
-            height={8}
-            rx={4}
-            fill={C.fill}
-          />
-        )}
-        <line x1={x(0)} x2={x(0)} y1={4} y2={24} stroke={C.line} strokeDasharray="2 3" />
-        {c.field_mean != null && (
-          <line x1={x(c.field_mean)} x2={x(c.field_mean)} y1={6} y2={22} stroke={C.muted} strokeWidth={2} />
-        )}
-        {c.ci95 && (
-          <line x1={x(c.ci95[0])} x2={x(c.ci95[1])} y1={14} y2={14} stroke={ACCENT} strokeWidth={2} strokeOpacity={0.7} />
-        )}
-        {c.value != null && <circle cx={x(c.value)} cy={14} r={5} fill={ACCENT} stroke={C.surface} strokeWidth={2} />}
-      </svg>
-
-      <div style={{ textAlign: "right" }}>
-        <div style={{ ...NUM, fontSize: 14, color: C.text }}>{fmt(c.value, c.unit)}</div>
-        <div style={{ fontFamily: F.mono, fontSize: 9, letterSpacing: "0.1em", color: distinct ? C.dim : C.faint, marginTop: 3 }}>
-          {c.value == null
-            ? "NOT ENOUGH DATA"
-            : !distinct
-              ? "WITHIN FIELD NOISE"
-              : c.rank != null
-                ? `P${c.rank} OF ${c.teams_ranked}`
-                : c.value > (c.field_mean ?? 0)
-                  ? "ABOVE FIELD"
-                  : "BELOW FIELD"}
+      </td>
+      <td style={{ width: "42%", minWidth: 120 }}>
+        <div style={{ position: "relative", height: 20 }} aria-hidden>
+          {c.field_min != null && c.field_max != null && (
+            <span style={{ position: "absolute", left: at(c.field_min), width: wide(c.field_min, c.field_max), top: 5, height: 10, background: active ? "#dcdce2" : C.rule }} />
+          )}
+          {c.field_mean != null && <span style={{ position: "absolute", left: at(c.field_mean), top: 1, height: 18, width: 2, marginLeft: -1, background: C.ink }} />}
+          {c.ci95 && <span style={{ position: "absolute", left: at(c.ci95[0]), width: wide(c.ci95[0], c.ci95[1]), top: 9, height: 2, background: colour }} />}
+          {c.value != null && (
+            <span style={{ position: "absolute", left: at(c.value), top: 4, width: 12, height: 12, marginLeft: -6, borderRadius: "50%", background: colour, border: `2px solid ${C.paper}` }} />
+          )}
         </div>
-      </div>
-
-      {hover && (
-        <div
-          style={{
-            position: "absolute",
-            left: 164,
-            top: "100%",
-            zIndex: 5,
-            maxWidth: 420,
-            background: C.raised,
-            border: `1px solid ${C.edge}`,
-            borderRadius: 4,
-            padding: "10px 12px",
-            fontFamily: F.body,
-            fontSize: 12,
-            color: C.dim,
-            lineHeight: 1.55,
-            pointerEvents: "none",
-          }}
-        >
-          {c.description}
-          <div style={{ fontFamily: F.mono, fontSize: 10, color: C.faint, marginTop: 8 }}>
-            THIS CAR {fmt(c.value, c.unit)}
-            {c.ci95 && ` [${fmt(c.ci95[0], c.unit)}, ${fmt(c.ci95[1], c.unit)}]`} · GRID MEAN {fmt(c.field_mean, c.unit)}
-          </div>
-        </div>
-      )}
-    </button>
+      </td>
+      <td>{signed(c.value, digitsOf(c))}</td>
+      <td className={distinct ? "l wrap not-phone" : "l wrap sub not-phone"} style={{ fontWeight: distinct ? 700 : 400 }}>
+        {verdict(c)}
+      </td>
+    </tr>
   );
 }
 
+/** How the estimate settled as races went by. */
 function Trajectory({ c, minRaces }: { c: CarCharacteristic; minRaces: number }) {
-  // Scale to the estimates from `minRaces` on. A round-2 interval can be
-  // ten times wider than the season's settled spread and would flatten
-  // everything after it; those early bands are clipped, and said to be.
+  // Scaled to the estimates from `minRaces` on. After two races the range can
+  // be ten times the season's settled spread and would flatten everything else.
   const settled = c.trajectory.filter((p) => p.n >= minRaces);
-  const extent = (settled.length ? settled : c.trajectory).flatMap((p) =>
-    [p.value, ...(p.ci95 ?? [])].filter((v): v is number => v != null),
-  );
+  const extent = (settled.length ? settled : c.trajectory).flatMap((p) => [p.value, ...(p.ci95 ?? [])].filter((v): v is number => v != null));
   if (c.field_mean != null) extent.push(c.field_mean);
-  const span = extent.length ? Math.max(...extent) - Math.min(...extent) : 1;
-  const domain: [number, number] = extent.length
-    ? [Math.min(...extent) - span * 0.1, Math.max(...extent) + span * 0.1]
-    : [-1, 1];
-  const clipped = c.trajectory.some((p) => p.ci95 && (p.ci95[0] < domain[0] || p.ci95[1] > domain[1]));
-  const data = c.trajectory.map((p, i) => ({
-    race: `R${i + 1}`,
-    race_id: p.race_id,
-    value: p.value,
-    band: p.ci95 ?? undefined,
-  }));
+  const axis = extent.length ? niceAxis(Math.min(...extent), Math.max(...extent), 5) : niceAxis(-1, 1, 4);
+  const data = c.trajectory.map((p) => ({ race: roundOf(p.race_id), value: p.value, band: p.ci95 ?? undefined }));
   return (
-    <Card style={{ padding: "20px 22px" }}>
-      <SectionLabel style={{ marginBottom: 4 }}>{c.label} — over the season</SectionLabel>
-      <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, marginBottom: 14 }}>
-        The estimate after each race, with its 95% interval. The band narrows as races accumulate; where it still
-        straddles the grid mean (dashed), the car isn't distinguishable from the field on this measure.
-        {clipped && ` Intervals from before race ${minRaces} run off the chart — too few races to be worth scaling to.`}
-      </div>
-      <ResponsiveContainer width="100%" height={220}>
-        <ComposedChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -12 }}>
-          <CartesianGrid stroke={GRID_STROKE} vertical={false} />
-          <XAxis dataKey="race" tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} />
-          <YAxis
-            tick={AXIS_TICK}
-            axisLine={false}
-            tickLine={false}
-            width={52}
-            domain={domain}
-            allowDataOverflow
-            tickFormatter={(v: number) => v.toFixed(c.unit === "s/lap" ? 2 : 1)}
-          />
-          {c.field_mean != null && <ReferenceLine y={c.field_mean} stroke={C.muted} strokeDasharray="4 4" />}
-          <Tooltip
-            contentStyle={TOOLTIP_STYLE}
-            formatter={(value, name) =>
-              name === "band" && Array.isArray(value)
-                ? [`${fmt(value[0] as number, c.unit)} to ${fmt(value[1] as number, c.unit)}`, "95% interval"]
-                : [fmt(value as number, c.unit), "Estimate"]
-            }
-            labelFormatter={(label, payload) => `${label} · ${payload?.[0]?.payload?.race_id ?? ""}`}
-          />
-          <Area dataKey="band" stroke="none" fill={ACCENT} fillOpacity={0.14} isAnimationActive={false} connectNulls />
-          <Line dataKey="value" stroke={ACCENT} strokeWidth={2} dot={{ r: 3, fill: ACCENT }} isAnimationActive={false} connectNulls />
-        </ComposedChart>
-      </ResponsiveContainer>
-    </Card>
+    <ResponsiveContainer width="100%" height={250}>
+      <ComposedChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+        <CartesianGrid stroke={GRID_STROKE} vertical={false} />
+        <XAxis dataKey="race" tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} interval={everyNth(data.length, 9)} />
+        <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} width={46} domain={axis.domain} ticks={axis.ticks} allowDataOverflow tickFormatter={(v: number) => signed(v, axis.digits)} />
+        {c.field_mean != null && <ReferenceLine y={c.field_mean} stroke={C.ink} />}
+        <Tooltip
+          contentStyle={TOOLTIP_STYLE}
+          formatter={(value, name) =>
+            name === "band" && Array.isArray(value)
+              ? [`${signed(Number(value[0]), digitsOf(c))} to ${signed(Number(value[1]), digitsOf(c))}`, "95% range"]
+              : [signed(Number(value), digitsOf(c)), "Estimate"]
+          }
+          labelFormatter={(label) => `After ${label}`}
+        />
+        <Area dataKey="band" stroke="none" fill={ACCENT} fillOpacity={0.16} isAnimationActive={false} connectNulls />
+        <Line dataKey="value" stroke={ACCENT} strokeWidth={2.5} dot={false} isAnimationActive={false} connectNulls />
+      </ComposedChart>
+    </ResponsiveContainer>
   );
 }
 
-function TyreWindow({ profile }: { profile: CarProfile }) {
+/** For the heat trait, the races themselves say more than the running correlation. */
+function HeatScatter({ profile }: { profile: CarProfile }) {
   const points = profile.tyre_window.filter((p) => p.track_temp != null && p.degradation_vs_field != null);
-  const heat = profile.characteristics.find((c) => c.key === "tyre_temp_sensitivity");
+  if (!points.length) return <Empty>No race this season has both a track temperature and a wear reading.</Empty>;
+  const xAxis = niceAxis(Math.min(...points.map((p) => p.track_temp!)), Math.max(...points.map((p) => p.track_temp!)), 5);
+  const yAxis = niceAxis(Math.min(...points.map((p) => p.degradation_vs_field!), 0), Math.max(...points.map((p) => p.degradation_vs_field!), 0), 5);
   return (
-    <Card style={{ padding: "20px 22px" }}>
-      <SectionLabel style={{ marginBottom: 4 }}>Tyre operating window</SectionLabel>
-      <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
-        Each race this season: track temperature against how much faster than the field this car wore its tyres
-        (below zero = kinder than the field). A rising cloud means the car falls out of its window in the heat.
-        {heat?.value != null &&
-          ` Correlation so far: r = ${heat.value.toFixed(2)}${heat.ci95 ? ` (95% ${heat.ci95[0].toFixed(2)} to ${heat.ci95[1].toFixed(2)})` : ""}.`}
-      </div>
-      {points.length === 0 ? (
-        <EmptyState>NO RACES WITH BOTH A TRACK TEMPERATURE AND A DEGRADATION READING</EmptyState>
-      ) : (
-        <ResponsiveContainer width="100%" height={240}>
-          <ScatterChart margin={{ top: 6, right: 8, bottom: 8, left: -12 }}>
-            <CartesianGrid stroke={GRID_STROKE} />
-            <XAxis
-              type="number"
-              dataKey="track_temp"
-              name="Track temp"
-              unit="°C"
-              domain={["dataMin - 2", "dataMax + 2"]}
-              tick={AXIS_TICK}
-              axisLine={AXIS_LINE}
-              tickLine={false}
-              tickFormatter={(v: number) => v.toFixed(0)}
-            />
-            <YAxis
-              type="number"
-              dataKey="degradation_vs_field"
-              name="Degradation vs field"
-              tick={AXIS_TICK}
-              axisLine={false}
-              tickLine={false}
-              width={52}
-              tickFormatter={(v: number) => v.toFixed(1)}
-            />
-            <ReferenceLine y={0} stroke={C.line} strokeDasharray="4 4" />
-            <Tooltip
-              contentStyle={TOOLTIP_STYLE}
-              cursor={{ stroke: C.line }}
-              content={({ payload }) => {
-                const p = payload?.[0]?.payload;
-                if (!p) return null;
-                return (
-                  <div style={{ ...TOOLTIP_STYLE, padding: "8px 10px" }}>
-                    <div style={{ color: C.text }}>{p.race_name}</div>
-                    <div style={{ color: C.dim }}>
-                      TRACK {p.track_temp.toFixed(1)}°C
-                      {p.circuit_baseline_track_temp != null && ` · USUAL ${p.circuit_baseline_track_temp.toFixed(1)}°C`}
-                    </div>
-                    <div style={{ color: C.dim }}>VS FIELD {fmt(p.degradation_vs_field, "s/lap")} S/LAP</div>
-                  </div>
-                );
-              }}
-            />
-            <Scatter data={points} fill={ACCENT} stroke={C.surface} strokeWidth={2} isAnimationActive={false} />
-          </ScatterChart>
-        </ResponsiveContainer>
-      )}
-    </Card>
+    <ResponsiveContainer width="100%" height={250}>
+      <ScatterChart margin={{ top: 8, right: 14, bottom: 0, left: 0 }}>
+        <CartesianGrid stroke={GRID_STROKE} />
+        <XAxis type="number" dataKey="track_temp" domain={xAxis.domain} ticks={xAxis.ticks} tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} tickFormatter={(v: number) => `${v} °C`} />
+        <YAxis type="number" dataKey="degradation_vs_field" domain={yAxis.domain} ticks={yAxis.ticks} tick={AXIS_TICK} axisLine={false} tickLine={false} width={46} tickFormatter={(v: number) => signed(v, yAxis.digits)} />
+        <ReferenceLine y={0} stroke={C.ink} />
+        <Tooltip
+          cursor={false}
+          content={({ payload }) => {
+            const p = payload?.[0]?.payload;
+            return p ? (
+              <div className="tip">
+                <b>{p.race_name}</b>
+                Track {p.track_temp.toFixed(0)} °C, wear {signed(p.degradation_vs_field, 3)} s per lap against the field
+              </div>
+            ) : null;
+          }}
+        />
+        <Scatter data={points} fill={ACCENT} stroke={C.paper} strokeWidth={1.5} isAnimationActive={false} />
+      </ScatterChart>
+    </ResponsiveContainer>
   );
 }
 
-export function CarProfileSection({ team }: { team: ReturnType<typeof useTeamSelection> }) {
-  const profile = useAsync(
-    () => api.carProfile(team.teamId, team.season),
-    [team.teamId, team.season, team.ready],
-    team.ready,
-  );
-  const [selectedKey, setSelectedKey] = useState("degradation_vs_field");
-
+export function CarProfileSection({ team }: { team: TeamSelection }) {
+  const profile = useAsync(() => api.carProfile(team.teamId, team.season), [team.teamId, team.season], team.ready);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const data = profile.data;
-  const selected = data?.characteristics.find((c) => c.key === selectedKey) ?? data?.characteristics[0];
-  const distinctCount = data?.characteristics.filter(isDistinct).length ?? 0;
+
+  if (profile.error) return <ErrorState message={profile.error} />;
+  if (!data || profile.loading) return <Skeleton heights={[340]} />;
+
+  const distinct = data.characteristics.filter(isDistinct);
+  // What the data can actually say goes first.
+  const rows = [...distinct, ...data.characteristics.filter((c) => !isDistinct(c))];
+  const selected = data.characteristics.find((c) => c.key === selectedKey) ?? rows[0];
+  const early = data.races_observed < data.min_races_for_confidence;
+  const lede = early
+    ? `Only ${data.races_observed} race${data.races_observed === 1 ? "" : "s"} so far, so treat all of this as a guess.`
+    : distinct.length === 0
+      ? `After ${data.races_observed} races, nothing here separates this car from the rest of the grid.`
+      : `After ${data.races_observed} races, the data can separate this car from the field on ${count(distinct.length)} of ${count(data.characteristics.length)} traits.`;
 
   return (
-    <div>
-      {(team.teams.error || profile.error) && <ErrorState message={(team.teams.error || profile.error)!} />}
-      {profile.loading && <TableSkeleton rows={8} columns={3} />}
-
-      {data && !profile.loading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          <Card accent={C.accent} style={{ padding: "18px 22px" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 24 }}>
-              <Stat label="Races observed" value={data.races_observed} size={26} />
-              <Stat label="Through" value={data.last_race_id.replace("_", " R")} size={22} />
-              <Stat
-                label="Distinct from field"
-                value={`${distinctCount} / ${data.characteristics.length}`}
-                color={C.accent}
-                size={26}
-              />
-            </div>
-            {data.races_observed < data.min_races_for_confidence && (
-              <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: "0.14em", color: C.red, marginTop: 16 }}>
-                FEWER THAN {data.min_races_for_confidence} RACES — TREAT EVERY VALUE BELOW AS A GUESS
-              </div>
-            )}
-          </Card>
-
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.25fr) minmax(0, 1fr)", gap: 18, alignItems: "start" }}>
-            <Card style={{ overflow: "visible" }}>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  padding: "14px 14px 10px",
-                  borderBottom: `1px solid ${C.edge}`,
-                  gap: 12,
-                  flexWrap: "wrap",
-                }}
-              >
-                <SectionLabel>Inferred characteristics</SectionLabel>
-                <div style={{ display: "flex", gap: 14, fontFamily: F.mono, fontSize: 9, letterSpacing: "0.12em", color: C.faint }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                    <span style={{ width: 8, height: 8, borderRadius: "50%", background: ACCENT }} /> THIS CAR ± 95%
-                  </span>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                    <span style={{ width: 2, height: 10, background: C.muted }} /> GRID MEAN
-                  </span>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                    <span style={{ width: 14, height: 6, borderRadius: 3, background: C.line }} /> GRID RANGE
-                  </span>
-                </div>
-              </div>
-              {data.characteristics.map((c) => (
-                <ForestRow key={c.key} c={c} active={c.key === selected?.key} onSelect={() => setSelectedKey(c.key)} />
-              ))}
-            </Card>
-
-            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              {selected && <Trajectory c={selected} minRaces={data.min_races_for_confidence} />}
-              <Card style={{ padding: "18px 22px", borderStyle: "dashed" }}>
-                <SectionLabel style={{ marginBottom: 8 }}>Seeded engineering priors — absent</SectionLabel>
-                <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, lineHeight: 1.65 }}>
-                  {data.seeded_priors_note}
-                </div>
-              </Card>
-            </div>
+    <Section title="What kind of car it is" lede={lede} id="characteristics">
+      <div className="split wide-left" style={{ alignItems: "start", rowGap: 28 }}>
+        <div>
+          <div className="t-wrap">
+            <table className="t">
+              <thead>
+                <tr>
+                  <th style={{ paddingLeft: 10 }}>Trait</th>
+                  <th className="l">This car and the grid</th>
+                  <th>Reading</th>
+                  <th className="l not-phone">So</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((c) => (
+                  <TraitRow key={c.key} c={c} active={c.key === selected?.key} onSelect={() => setSelectedKey(c.key)} />
+                ))}
+              </tbody>
+            </table>
           </div>
-
-          <TyreWindow profile={data} />
+          <div className="key" style={{ marginTop: 12 }}>
+            <span>
+              <i style={{ background: C.ink3 }} /> This car, with its 95% range
+            </span>
+            <span>
+              <span aria-hidden style={{ width: 2, height: 15, background: C.ink }} /> Grid average
+            </span>
+            <span>
+              <span aria-hidden style={{ width: 20, height: 10, background: C.rule }} /> Whole grid
+            </span>
+          </div>
         </div>
-      )}
-    </div>
+        {selected && (
+          <div>
+            <h3>
+              {nameOf(selected)}
+              {selected.key === "tyre_temp_sensitivity" ? ": each race" : `, race by race (${unitOf(selected)})`}
+            </h3>
+            <p style={{ color: C.ink2, margin: "2px 0 10px", maxWidth: "52ch" }}>{TRAITS[selected.key]?.what ?? selected.description}</p>
+            {selected.key === "tyre_temp_sensitivity" ? <HeatScatter profile={data} /> : <Trajectory c={selected} minRaces={data.min_races_for_confidence} />}
+            {selected.key !== "tyre_temp_sensitivity" && (
+              <p className="note" style={{ marginTop: 6 }}>
+                The black line is the grid average. The band is the 95% range, which narrows as races add up.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+      <How title="What isn't here">
+        <p>
+          These are inferred from lap times. Engineering facts such as downforce philosophy or setup sensitivity come from technical journalism
+          that this project doesn't ingest, so they're left out rather than made up.
+        </p>
+      </How>
+    </Section>
   );
 }

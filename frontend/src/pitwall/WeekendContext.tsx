@@ -1,14 +1,12 @@
 /**
- * The race weekend the Pit Wall is working on — one race, one driver,
- * shared by the planner, the in-race strategy call and the strategy
- * simulator, so picking "Leclerc at Madring" once carries through all
- * three.
+ * The race weekend the pit wall is working on: one race, one driver, shared
+ * by the plan and the in-race call, so picking Leclerc at Madrid once carries
+ * through both. The Circuits page opens on the same race's track.
  *
- * Deliberately the CURRENT season, its whole calendar — run and unrun.
- * These are tools for the weekend in front of you, not a browser of every
- * race since 2018 (the Car and Driver pages are where history lives). It
- * defaults to the NEXT race on the calendar (the latest run one once the
- * season is over) and the championship leader — never a hard-coded team.
+ * Deliberately the current season's calendar and nothing older: these are
+ * tools for the weekend in front of you. It defaults to the next race (the
+ * latest one once the season is over) and the championship leader, never a
+ * hard-coded team.
  */
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";

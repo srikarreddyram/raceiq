@@ -1,161 +1,138 @@
 /**
- * Driver View — PRD Section 13.2: per-driver performance profile, circuit
- * history, wet/dry splits.
+ * Drivers: a season, measured against the one fair yardstick there is, the
+ * teammate in the same car.
  *
- * The headline pace number is the gap to the teammate on shared clean
- * laps — the only comparison that holds the car constant, and so the only
- * one comparable across the three regulation eras this data spans.
- * Field-relative pace is shown only where labelled as car-and-driver.
+ * The pace number is the gap to the teammate on laps both ran clean. It's the
+ * only comparison that holds the car constant, and so the only one that
+ * carries across three sets of regulations.
  *
- * Finishing averages count classified finishes only; Ergast's position is
- * finishing ORDER and puts a lap-3 retirement at P22, which would turn a
- * reliability problem into an apparent driving one.
+ * Average finish counts classified finishes only. The results feed gives a
+ * lap-3 retirement P22, which would turn a broken car into a slow driver.
  */
 
 import { useEffect, useMemo, useState } from "react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../../api/client";
-import { accentVars, teamAccent } from "../../design/theme";
 import type { DriverProfile, DriverRaceResult } from "../../api/types";
 import { useAsync } from "../../api/useAsync";
-import { Card, EmptyState, ErrorState, SectionLabel, Segmented, Stat, TableSkeleton } from "../../design/primitives";
-import { C, DISPLAY, F, NUM } from "../../design/tokens";
-import { ACCENT, AXIS_LINE, AXIS_TICK, GRID_STROKE, TOOLTIP_STYLE } from "../components/chartStyle";
+import { Empty, ErrorState, Field, Fig, Figures, How, KeyItem, Masthead, Section, Skeleton } from "../../design/primitives";
+import { Sized } from "../../design/Sized";
+import { accentVars, teamAccent } from "../../design/theme";
+import { C, svgText } from "../../design/tokens";
+import { raceShort, roundOf, signed, surname, teamName } from "../../lib/names";
+import { AXIS_LINE, AXIS_TICK, GRID_STROKE, TOOLTIP_STYLE, everyNth, niceAxis } from "../components/chartStyle";
+import { SeasonSelect } from "../components/TeamPicker";
 
-const SEASONS = [2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018];
-const SLOWER = C.inactive; // neutral pole of the teammate-gap diverging pair; the team colour is "faster"
+const gap = (v: number | null | undefined) => (v == null ? "–" : `${signed(v, 3)} s`);
+const place = (v: number | null | undefined) => (v == null ? "–" : `P${v}`);
+/** "2022-25" and "2026+" as the API writes eras, for people. */
+const eraWords = (era: string) => (era.endsWith("+") ? `${era.slice(0, -1)} rules` : `${era.replace("-", "–")} rules`);
 
-const gap = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(3)}s`);
-const pos = (v: number | null | undefined) => (v == null ? "—" : `P${v}`);
-const pretty = (id: string | null | undefined) => (id ?? "—").replace(/_/g, " ");
-
-const controlStyle = {
-  background: C.raised,
-  color: C.text,
-  border: `1px solid ${C.edge}`,
-  borderRadius: 4,
-  padding: "8px 10px",
-  fontFamily: F.mono,
-  fontSize: 12,
-  outline: "none",
-};
-
-/** Grid → finish for every race: a line from where they started to where they ended. */
-function RaceStrip({ races }: { races: DriverRaceResult[] }) {
-  const [hover, setHover] = useState<DriverRaceResult | null>(null);
-  // Drawn near 1:1 with its card so marks and labels keep their size.
-  const W = 600;
-  const H = 280;
-  const padX = 30;
-  const top = 16;
-  const bottom = 30;
-  const maxPos = Math.max(20, ...races.map((r) => Math.max(r.grid ?? 0, r.position ?? 0)));
-  const x = (i: number) => padX + (i + 0.5) * ((W - 2 * padX) / races.length);
-  const y = (p: number) => top + ((p - 1) / (maxPos - 1)) * (H - top - bottom);
+/** Grid to finish, every race: an open dot where they started, a solid one where they ended up. */
+function RaceStrip({ W, races, driverNames }: { W: number; races: DriverRaceResult[]; driverNames: (id: string | null) => string }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const small = W < 640;
+  const H = small ? 270 : 330;
+  const pad = { l: small ? 34 : 40, r: small ? 2 : 8, t: 14, b: 46 };
+  const step = (W - pad.l - pad.r) / races.length;
+  const dot = Math.min(6, step * 0.38);
+  const maxPos = Math.max(20, ...races.map((r) => Math.max(r.grid ?? 0, r.classified ? (r.position ?? 0) : 0)));
+  const x = (i: number) => pad.l + (i + 0.5) * step;
+  const y = (p: number) => pad.t + ((p - 1) / (maxPos - 1)) * (H - pad.t - pad.b);
+  const h = hover != null ? races[hover] : null;
 
   return (
     <div style={{ position: "relative" }}>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", display: "block" }} role="img" aria-label="Grid and finishing position by race">
-        {[1, 5, 10, 15, 20].filter((p) => p <= maxPos).map((p) => (
-          <g key={p}>
-            <line x1={padX} x2={W - padX} y1={y(p)} y2={y(p)} stroke={GRID_STROKE} />
-            <text x={padX - 8} y={y(p) + 3} textAnchor="end" fill={C.faint} fontSize={10} fontFamily={F.mono}>
-              P{p}
-            </text>
-          </g>
-        ))}
-        {races.map((r, i) => {
-          const cx = x(i);
-          const finishY = r.position != null ? y(r.position) : null;
-          const gridY = r.grid != null ? y(r.grid) : null;
-          const gained = r.grid != null && r.position != null && r.classified && r.position < r.grid;
-          return (
-            <g key={r.race_id} onMouseEnter={() => setHover(r)} onMouseLeave={() => setHover(null)}>
-              <rect x={cx - 16} y={0} width={32} height={H} fill="transparent" />
-              {gridY != null && finishY != null && r.classified && (
-                <line x1={cx} x2={cx} y1={gridY} y2={finishY} stroke={gained ? ACCENT : SLOWER} strokeWidth={2} />
-              )}
-              {gridY != null && <circle cx={cx} cy={gridY} r={4.5} fill={C.bg} stroke={C.muted} strokeWidth={1.5} />}
-              {r.classified && finishY != null ? (
-                <circle cx={cx} cy={finishY} r={5.5} fill={r.position! <= 3 ? ACCENT : C.text} stroke={C.surface} strokeWidth={2} />
-              ) : (
-                <text x={cx} y={H - bottom + 2} textAnchor="middle" fill={C.red} fontSize={12} fontFamily={F.mono}>
-                  ×
+      <div>
+        <svg width={W} height={H} style={{ display: "block" }} role="img" aria-label="Grid and finishing position in every race">
+          {[1, 5, 10, 15, 20]
+            .filter((p) => p <= maxPos)
+            .map((p) => (
+              <g key={p}>
+                <line x1={pad.l} x2={W - pad.r} y1={y(p)} y2={y(p)} stroke={GRID_STROKE} />
+                <text x={0} y={y(p) + 5} fill={C.ink3} style={svgText(14)}>
+                  P{p}
                 </text>
-              )}
-              <text x={cx} y={H - 6} textAnchor="middle" fill={C.faint} fontSize={9} fontFamily={F.mono}>
-                R{r.race_id.split("_")[1]}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      {hover && (
-        <div style={{ ...TOOLTIP_STYLE, position: "absolute", top: 4, right: 4, padding: "8px 12px", lineHeight: 1.7, pointerEvents: "none" }}>
-          <div>{hover.race_name}</div>
-          <div style={{ color: C.dim }}>
-            GRID {pos(hover.grid)} → {hover.classified ? pos(hover.position) : `${hover.status?.toUpperCase()} (NOT CLASSIFIED)`}
-          </div>
-          <div style={{ color: C.dim }}>
-            {pretty(hover.teammate_id).toUpperCase()} {hover.teammate_position != null ? pos(hover.teammate_position) : ""} · GAP{" "}
-            {gap(hover.teammate_gap_s)}
-            {hover.teammate_gap_laps != null && ` OVER ${hover.teammate_gap_laps} LAPS`}
-          </div>
+              </g>
+            ))}
+          {races.map((r, i) => {
+            const cx = x(i);
+            const out = !r.classified || r.position == null;
+            const gained = !out && r.grid != null && r.position! < r.grid;
+            return (
+              <g key={r.race_id} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+                <rect x={cx - step / 2} y={0} width={step} height={H} fill={hover === i ? C.wash : "transparent"} />
+                {!out && r.grid != null && <line x1={cx} x2={cx} y1={y(r.grid)} y2={y(r.position!)} stroke={gained ? "var(--rq-accent)" : C.mark} strokeWidth={small ? 3 : 4} />}
+                {r.grid != null && <circle cx={cx} cy={y(r.grid)} r={dot} fill={C.paper} stroke={C.ink3} strokeWidth={2} />}
+                {!out && <circle cx={cx} cy={y(r.position!)} r={dot + (small ? 1 : 2)} fill={C.ink} stroke={C.paper} strokeWidth={2} />}
+                {out && (
+                  <text x={cx} y={H - pad.b + 14} textAnchor="middle" fill={C.red} style={svgText(14, 700)}>
+                    {small ? "×" : "Out"}
+                  </text>
+                )}
+                {(step > 24 || i % 3 === 0) && (
+                  <text x={cx} y={H - 8} textAnchor="middle" fill={C.ink3} style={svgText(small ? 13 : 14)}>
+                    {r.race_id.split("_")[1]}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {h && hover != null && (
+        <div className="tip" style={{ position: "absolute", top: 0, pointerEvents: "none", ...(hover > races.length / 2 ? { left: 48 } : { right: 8 }) }}>
+          <b>{h.race_name}</b>
+          {place(h.grid)} to {h.classified ? place(h.position) : `out (${(h.status ?? "retired").toLowerCase()})`}
+          <br />
+          {driverNames(h.teammate_id)}: {place(h.teammate_position)}
+          {h.teammate_gap_s != null && `, pace gap ${gap(h.teammate_gap_s)}`}
         </div>
       )}
-      <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 8, fontFamily: F.mono, fontSize: 9, letterSpacing: "0.14em", color: C.faint }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 8, height: 8, borderRadius: "50%", border: `1.5px solid ${C.muted}` }} /> GRID
+      <div className="key" style={{ marginTop: 10 }}>
+        <span>
+          <i style={{ border: `2px solid ${C.ink3}`, width: 12, height: 12 }} /> Grid
         </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 8, height: 8, borderRadius: "50%", background: C.text }} /> FINISH
-        </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 8, height: 8, borderRadius: "50%", background: ACCENT }} /> PODIUM
-        </span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 14, height: 2, background: ACCENT }} /> PLACES GAINED
-        </span>
-        <span style={{ color: C.red }}>× NOT CLASSIFIED</span>
+        <KeyItem colour={C.ink}>Finish</KeyItem>
+        <KeyItem colour="var(--rq-accent)" shape="line">
+          Places gained
+        </KeyItem>
+        <KeyItem colour={C.mark} shape="line">
+          Places lost
+        </KeyItem>
+        {small && races.some((r) => !r.classified) && (
+          <span>
+            <b style={{ color: C.red }}>×</b> Not classified
+          </span>
+        )}
+        <span className="sub">Along the bottom: round</span>
       </div>
     </div>
   );
 }
 
-function TeammateGaps({ races }: { races: DriverRaceResult[] }) {
+function TeammateGaps({ races, driverNames }: { races: DriverRaceResult[]; driverNames: (id: string | null) => string }) {
   const data = races
     .filter((r) => r.teammate_gap_s != null)
-    .map((r) => ({ race: `R${r.race_id.split("_")[1]}`, gap: r.teammate_gap_s!, laps: r.teammate_gap_laps, teammate: r.teammate_id, name: r.race_name }));
-  if (!data.length) return <EmptyState>NO SHARED CLEAN LAPS WITH A TEAMMATE THIS SEASON</EmptyState>;
+    .map((r) => ({ race: roundOf(r.race_id), gap: r.teammate_gap_s!, laps: r.teammate_gap_laps, teammate: r.teammate_id, name: r.race_name }));
+  if (!data.length) return <Empty>No laps this season that both drivers ran clean.</Empty>;
+  const axis = niceAxis(Math.min(0, ...data.map((d) => d.gap)), Math.max(0, ...data.map((d) => d.gap)), 5);
   return (
-    <ResponsiveContainer width="100%" height={250}>
-      <BarChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -6 }}>
+    <ResponsiveContainer width="100%" height={270}>
+      <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
         <CartesianGrid stroke={GRID_STROKE} vertical={false} />
-        <XAxis dataKey="race" tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} />
-        <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} width={46} tickFormatter={(v: number) => v.toFixed(1)} />
-        <ReferenceLine y={0} stroke={C.line} />
+        <XAxis dataKey="race" tick={AXIS_TICK} axisLine={AXIS_LINE} tickLine={false} interval={everyNth(data.length, 9)} />
+        <YAxis tick={AXIS_TICK} axisLine={false} tickLine={false} width={46} domain={axis.domain} ticks={axis.ticks} tickFormatter={(v: number) => signed(v, axis.digits)} />
+        <ReferenceLine y={0} stroke={C.ink} />
         <Tooltip
           contentStyle={TOOLTIP_STYLE}
-          cursor={{ fill: C.fill }}
+          cursor={{ fill: C.wash }}
           labelFormatter={(_, payload) => payload?.[0]?.payload?.name ?? ""}
-          formatter={(value, _name, item) => [
-            `${gap(Number(value))} vs ${pretty(item?.payload?.teammate)} (${item?.payload?.laps} laps)`,
-            "Median gap",
-          ]}
+          formatter={(v, _n, item) => [`${gap(Number(v))} over ${item?.payload?.laps} laps`, `Against ${driverNames(item?.payload?.teammate)}`]}
         />
-        <Bar dataKey="gap" radius={[2, 2, 2, 2]} isAnimationActive={false}>
+        <Bar dataKey="gap" isAnimationActive={false}>
           {data.map((d) => (
-            <Cell key={d.race} fill={d.gap < 0 ? ACCENT : SLOWER} />
+            <Cell key={d.race} fill={d.gap < 0 ? "var(--rq-accent)" : C.mark} />
           ))}
         </Bar>
       </BarChart>
@@ -163,84 +140,49 @@ function TeammateGaps({ races }: { races: DriverRaceResult[] }) {
   );
 }
 
-function Table({ head, rows }: { head: string[]; rows: (string | number)[][] }) {
+function Wet({ profile }: { profile: DriverProfile }) {
   return (
-    <div style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse", fontFamily: F.mono, fontSize: 11.5 }}>
-        <thead>
-          <tr>
-            {head.map((h, i) => (
-              <th
-                key={h}
-                style={{
-                  textAlign: i === 0 ? "left" : "right",
-                  padding: "8px 10px",
-                  fontSize: 9,
-                  letterSpacing: "0.16em",
-                  color: C.faint,
-                  fontWeight: 400,
-                  borderBottom: `1px solid ${C.edge}`,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {h}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, r) => (
-            <tr key={r}>
-              {row.map((cell, i) => (
-                <td
-                  key={i}
-                  style={{
-                    ...NUM,
-                    textAlign: i === 0 ? "left" : "right",
-                    padding: "8px 10px",
-                    color: i === 0 ? C.text : C.dim,
-                    borderBottom: `1px solid ${C.rule}`,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {cell}
-                </td>
-              ))}
+    <>
+      <div className="t-wrap">
+        <table className="t">
+          <thead>
+            <tr>
+              <th>Gap to teammate</th>
+              <th>In the dry</th>
+              <th>In the wet</th>
+              <th className="l">So</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function WetDry({ profile }: { profile: DriverProfile }) {
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-      {profile.wet_dry.map((s) => {
-        const delta = s.wet_teammate_gap_s != null && s.dry_teammate_gap_s != null ? s.wet_teammate_gap_s - s.dry_teammate_gap_s : null;
-        return (
-          <div key={s.era} style={{ background: C.raised, border: `1px solid ${C.edge}`, borderRadius: 6, padding: "14px 16px" }}>
-            <div style={{ fontFamily: F.mono, fontSize: 10, letterSpacing: "0.2em", color: C.accent }}>{s.era} REGS</div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
-              <Stat label="Dry vs teammate" value={gap(s.dry_teammate_gap_s)} size={20} />
-              <Stat label="Wet vs teammate" value={gap(s.wet_teammate_gap_s)} size={20} color={s.wet_teammate_gap_s == null ? C.faint : undefined} />
-            </div>
-            <div style={{ fontFamily: F.mono, fontSize: 10, color: C.faint, marginTop: 10, lineHeight: 1.7, letterSpacing: "0.06em" }}>
-              {s.dry_laps} DRY LAPS · {s.wet_laps} WET LAPS OVER {s.wet_races} RACE{s.wet_races === 1 ? "" : "S"}
-              <br />
-              {s.wet_teammate_gap_s == null ? (
-                `FEWER THAN ${profile.min_wet_laps} WET LAPS — NO SPLIT`
-              ) : (
-                <span style={{ color: C.dim }}>
-                  {delta! < 0 ? "RELATIVELY STRONGER" : "RELATIVELY WEAKER"} IN THE WET BY {Math.abs(delta!).toFixed(3)}S
-                </span>
-              )}
-            </div>
-          </div>
-        );
-      })}
-    </div>
+          </thead>
+          <tbody>
+            {profile.wet_dry.map((s) => {
+              const d = s.wet_teammate_gap_s != null && s.dry_teammate_gap_s != null ? s.wet_teammate_gap_s - s.dry_teammate_gap_s : null;
+              return (
+                <tr key={s.era}>
+                  <td>{eraWords(s.era)}</td>
+                  <td>{gap(s.dry_teammate_gap_s)}</td>
+                  <td>{gap(s.wet_teammate_gap_s)}</td>
+                  <td className="l wrap">
+                    {d == null ? (
+                      <span className="sub">{s.wet_laps === 0 ? "No wet laps yet" : `Only ${s.wet_laps} wet ${s.wet_laps === 1 ? "lap" : "laps"}`}</span>
+                    ) : (
+                      <>
+                        {Math.abs(d).toFixed(1)} s {d < 0 ? "better" : "worse"} in the wet{" "}
+                        <span className="sub">
+                          ({s.wet_laps} laps, {s.wet_races} race{s.wet_races === 1 ? "" : "s"})
+                        </span>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="note" style={{ marginTop: 12 }}>
+        Wet means laps on intermediates or full wets. It's a handful of races each time, so read it as a hint.
+      </p>
+    </>
   );
 }
 
@@ -249,172 +191,185 @@ export function DriverView() {
   const [driverId, setDriverId] = useState("");
   const drivers = useAsync(() => api.drivers(season), [season]);
   const standings = useAsync(() => api.standings(season), [season]);
-  const ready = Boolean(drivers.data?.some((d) => d.driver_id === driverId));
+  const settled = !drivers.loading && !standings.loading;
+  const ready = settled && Boolean(drivers.data?.some((d) => d.driver_id === driverId));
 
-  // Default to the championship leader, not a hard-coded driver.
+  // Default to the championship leader once both lists are in, not to
+  // whoever comes first in the alphabet while the standings are still loading.
   useEffect(() => {
-    if (drivers.data?.length && !drivers.data.some((d) => d.driver_id === driverId)) {
-      const leader = standings.data?.drivers.find((s) => drivers.data!.some((d) => d.driver_id === s.id));
-      setDriverId(leader?.id ?? drivers.data[0].driver_id);
-    }
-  }, [drivers.data, standings.data, driverId]);
+    if (!settled || !drivers.data?.length || drivers.data.some((d) => d.driver_id === driverId)) return;
+    const leader = standings.data?.drivers.find((s) => drivers.data!.some((d) => d.driver_id === s.id));
+    setDriverId(leader?.id ?? drivers.data[0].driver_id);
+  }, [settled, drivers.data, standings.data, driverId]);
 
-  const profile = useAsync(() => api.driverProfile(driverId, season), [driverId, season, ready], ready);
-  const [showAllCircuits, setShowAllCircuits] = useState(false);
-  const data = profile.data;
+  const profile = useAsync(() => api.driverProfile(driverId, season), [driverId, season], ready);
+  const data = profile.data?.driver_id === driverId && profile.data.season === season ? profile.data : null;
+  const [allCircuits, setAllCircuits] = useState(false);
+  const circuits = useMemo(() => (allCircuits ? data?.circuits : data?.circuits.slice(0, 8)) ?? [], [data, allCircuits]);
+  const names = (id: string | null) => surname(id, drivers.data);
 
-  const circuits = useMemo(() => (showAllCircuits ? data?.circuits : data?.circuits.slice(0, 10)) ?? [], [data, showAllCircuits]);
+  const team = data?.races[data.races.length - 1]?.team_id ?? null;
+  const s = data?.summary;
+  const teammates = data ? [...new Set(data.races.map((r) => r.teammate_id).filter(Boolean))].map(names) : [];
+  const rank = standings.data?.drivers.findIndex((d) => d.id === driverId) ?? -1;
 
-  // Themed in the colour of the team the driver raced for most recently in the selected season.
   return (
-    <div style={accentVars(teamAccent(profile.data?.races[profile.data.races.length - 1]?.team_id ?? null))}>
-      <SectionLabel>Driver view</SectionLabel>
-      <h1 style={{ ...DISPLAY, fontSize: 34, margin: "8px 0 20px", letterSpacing: "0.02em" }}>
-        Driver against the only fair benchmark
-      </h1>
-
-      <div
-        style={{
-          display: "flex",
-          gap: 12,
-          alignItems: "center",
-          background: C.surface,
-          border: `1px solid ${C.edge}`,
-          borderRadius: 6,
-          padding: "12px 16px",
-          marginBottom: 20,
-          flexWrap: "wrap",
-        }}
+    <div style={accentVars(teamAccent(team))}>
+      <Masthead
+        title={
+          <>
+            <span className="flash" aria-hidden />
+            {data ? `${data.given_name} ${data.family_name}` : " "}
+          </>
+        }
       >
-        <select value={season} onChange={(e) => setSeason(Number(e.target.value))} style={controlStyle} aria-label="Season">
-          {SEASONS.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <select value={driverId} onChange={(e) => setDriverId(e.target.value)} style={{ ...controlStyle, minWidth: 220 }} aria-label="Driver">
-          {[...(drivers.data ?? [])]
-            .sort((a, b) => (a.family_name ?? "").localeCompare(b.family_name ?? ""))
-            .map((d) => (
-              <option key={d.driver_id} value={d.driver_id}>
-                {d.given_name} {d.family_name} — {pretty(d.constructor_id)}
-              </option>
-            ))}
-        </select>
+        {data && (
+          <>
+            {[...new Set(data.races.map((r) => teamName(r.team_id)))].join(", then ")}, {season}
+            {rank >= 0 && `. ${rank === 0 ? "Led the championship" : `P${rank + 1} in the championship`} after ${s!.races} races`}.
+          </>
+        )}
+      </Masthead>
+      <div className="controls">
+        <Field label="Driver">
+          <select className="ctl" value={driverId} onChange={(e) => setDriverId(e.target.value)}>
+            {[...(drivers.data ?? [])]
+              .sort((a, b) => (a.family_name ?? "").localeCompare(b.family_name ?? ""))
+              .map((d) => (
+                <option key={d.driver_id} value={d.driver_id}>
+                  {d.given_name} {d.family_name}
+                </option>
+              ))}
+          </select>
+        </Field>
+        <SeasonSelect value={season} onChange={setSeason} />
       </div>
 
       {(drivers.error || profile.error) && <ErrorState message={(drivers.error || profile.error)!} />}
-      {profile.loading && <TableSkeleton rows={8} columns={4} />}
+      {!data && !drivers.error && !profile.error && <Skeleton heights={[70, 320, 260]} />}
 
-      {data && !profile.loading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-          <Card accent={C.accent} style={{ padding: "22px 26px" }}>
-            <SectionLabel>
-              {data.nationality} · {data.season} · {pretty(data.races[0]?.team_id)}
-            </SectionLabel>
-            <h2 style={{ ...DISPLAY, fontSize: 40, margin: "10px 0 18px", letterSpacing: "0.02em" }}>
-              {data.given_name} {data.family_name}
-              {data.code && <span style={{ color: C.faint, fontSize: 24, marginLeft: 14 }}>{data.code}</span>}
-            </h2>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 22 }}>
-              <Stat label="Race points" value={data.summary.points ?? "—"} size={26} />
-              <Stat label="Wins" value={data.summary.wins} size={26} />
-              <Stat label="Podiums" value={data.summary.podiums} size={26} />
-              <Stat label="Avg grid" value={data.summary.avg_grid ?? "—"} size={26} />
-              <Stat label="Avg finish" value={data.summary.avg_finish ?? "—"} size={26} />
-              <Stat label="Not classified" value={data.summary.not_classified} size={26} color={data.summary.not_classified ? C.red : undefined} />
-              <Stat
-                label="Ahead of teammate"
-                value={`${data.summary.ahead_of_teammate}/${data.summary.head_to_head_races}`}
-                size={26}
-                color={C.accent}
-              />
-              <Stat
-                label="Pace vs teammate"
-                value={gap(data.summary.median_teammate_gap_s)}
-                size={22}
-                color={(data.summary.median_teammate_gap_s ?? 0) < 0 ? C.accent : undefined}
-              />
-            </div>
-            <div style={{ fontFamily: F.body, fontSize: 11.5, color: C.faint, marginTop: 14 }}>
-              Race points only, sprints excluded. Average finish counts classified finishes. Pace vs teammate is the
-              median of per-race median gaps on shared clean laps; negative is faster.
-            </div>
-          </Card>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(460px, 1fr))", gap: 18 }}>
-            <Card style={{ padding: "20px 22px" }}>
-              <SectionLabel style={{ marginBottom: 12 }}>Race by race — grid to finish</SectionLabel>
-              <RaceStrip races={data.races} />
-            </Card>
-            <Card style={{ padding: "20px 22px" }}>
-              <SectionLabel style={{ marginBottom: 4 }}>Gap to teammate, per race</SectionLabel>
-              <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, marginBottom: 12 }}>
-                Median lap-time gap on laps both drivers raced clean. Team colour is faster; below zero is faster.
-              </div>
-              <TeammateGaps races={data.races} />
-            </Card>
+      {data && s && (
+        <>
+          <div style={{ marginTop: 28 }}>
+            <Figures>
+              <Fig value={s.points ?? "–"} label="Race points" />
+              <Fig value={s.wins} label={s.wins === 1 ? "Win" : "Wins"} />
+              <Fig value={s.podiums} label="Podiums" />
+              <Fig value={s.avg_grid ?? "–"} label="Average grid" />
+              <Fig value={s.avg_finish?.toFixed(1) ?? "–"} label="Average finish" />
+              <Fig value={s.not_classified} label="Not classified" />
+            </Figures>
           </div>
 
-          <Card style={{ padding: "20px 22px" }}>
-            <SectionLabel style={{ marginBottom: 4 }}>Wet / dry, by regulation era</SectionLabel>
-            <div style={{ fontFamily: F.body, fontSize: 12, color: C.muted, marginBottom: 14, lineHeight: 1.6 }}>
-              Wet means laps on intermediates or wets — the track, not the weather station. Compared against the
-              teammate in the same car, so the car cancels; split by era because a 2019 teammate in a 2019 car isn't
-              the same benchmark as a 2026 one.
-            </div>
-            <WetDry profile={data} />
-          </Card>
+          <Section title="Where they started and finished">
+            <Sized>{(w) => <RaceStrip W={w} races={data.races} driverNames={names} />}</Sized>
+          </Section>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(460px, 1fr))", gap: 18, alignItems: "start" }}>
-            <Card style={{ padding: "20px 22px" }}>
-              <SectionLabel style={{ marginBottom: 12 }}>Career</SectionLabel>
-              <Table
-                head={["Season", "Era", "Team", "Races", "Pts", "Wins", "Pod", "Avg fin", "Not cl.", "vs TM"]}
-                rows={data.career.map((c) => [
-                  c.season,
-                  c.era,
-                  c.teams.map(pretty).join(", "),
-                  c.races,
-                  c.points ?? "—",
-                  c.wins,
-                  c.podiums,
-                  c.avg_finish ?? "—",
-                  c.not_classified,
-                  gap(c.median_teammate_gap_s),
-                ])}
-              />
-            </Card>
-            <Card style={{ padding: "20px 22px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12 }}>
-                <SectionLabel>Circuit history</SectionLabel>
-                {data.circuits.length > 10 && (
-                  <Segmented
-                    value={showAllCircuits ? "all" : "top"}
-                    onChange={(v) => setShowAllCircuits(v === "all")}
-                    options={[
-                      { value: "top", label: "Most raced" },
-                      { value: "all", label: `All ${data.circuits.length}` },
-                    ]}
-                  />
-                )}
-              </div>
-              <Table
-                head={["Circuit", "Races", "Best", "Avg fin", "Wins", "Last", "vs TM"]}
-                rows={circuits.map((c) => [
-                  c.circuit_name ?? c.circuit_id,
-                  c.races,
-                  pos(c.best_finish),
-                  c.avg_finish ?? "—",
-                  c.wins,
-                  c.last_position != null ? pos(c.last_position) : (c.last_status ?? "—"),
-                  gap(c.median_teammate_gap_s),
-                ])}
-              />
-            </Card>
+          <div className="split">
+            <Section
+              title={teammates.length === 1 ? `Against ${teammates[0]}` : "Against the teammate"}
+              lede={
+                s.median_teammate_gap_s == null
+                  ? undefined
+                  : `${Math.abs(s.median_teammate_gap_s).toFixed(3)} s a lap ${s.median_teammate_gap_s < 0 ? "quicker" : "slower"} in the same car, and ahead at the flag in ${s.ahead_of_teammate} of ${s.head_to_head_races} races.`
+              }
+            >
+              <TeammateGaps races={data.races} driverNames={names} />
+              <p className="note" style={{ marginTop: 6 }}>
+                Below zero is quicker than the teammate. Each bar is the median gap on laps both ran clean.
+              </p>
+            </Section>
+            <Section title="In the wet">
+              <Wet profile={data} />
+            </Section>
           </div>
-        </div>
+
+          <Section title="Career">
+            <div className="t-wrap">
+              <table className="t">
+                <thead>
+                  <tr>
+                    <th>Season</th>
+                    <th className="l">Team</th>
+                    <th>Races</th>
+                    <th>Points</th>
+                    <th>Wins</th>
+                    <th>Podiums</th>
+                    <th>Average finish</th>
+                    <th>Not classified</th>
+                    <th>Gap to teammate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...data.career].reverse().map((c) => (
+                    <tr key={c.season} className={c.season === season ? "on" : undefined}>
+                      <td>{c.season}</td>
+                      <td className="l">{c.teams.map(teamName).join(", ")}</td>
+                      <td>{c.races}</td>
+                      <td>{c.points ?? "–"}</td>
+                      <td>{c.wins}</td>
+                      <td>{c.podiums}</td>
+                      <td>{c.avg_finish?.toFixed(1) ?? "–"}</td>
+                      <td>{c.not_classified}</td>
+                      <td>{gap(c.median_teammate_gap_s)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <Section
+            title="At each circuit"
+            aside={
+              data.circuits.length > 8 && (
+                <button type="button" className="link" onClick={() => setAllCircuits(!allCircuits)}>
+                  {allCircuits ? "Show the most raced" : `Show all ${data.circuits.length}`}
+                </button>
+              )
+            }
+          >
+            <div className="t-wrap">
+              <table className="t">
+                <thead>
+                  <tr>
+                    <th>Circuit</th>
+                    <th>Races</th>
+                    <th>Wins</th>
+                    <th>Best</th>
+                    <th>Average finish</th>
+                    <th>Last time</th>
+                    <th>Gap to teammate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {circuits.map((c) => (
+                    <tr key={c.circuit_id}>
+                      <td>{c.circuit_name ?? c.circuit_id}</td>
+                      <td>{c.races}</td>
+                      <td>{c.wins}</td>
+                      <td>{place(c.best_finish)}</td>
+                      <td>{c.avg_finish?.toFixed(1) ?? "–"}</td>
+                      <td>{c.last_position != null ? place(c.last_position) : (c.last_status ?? "–")}</td>
+                      <td>{gap(c.median_teammate_gap_s)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <How title="How these are counted">
+            <p>
+              Points are from races, without sprints. Average finish leaves out races they weren't classified in, so a broken car doesn't count as
+              slow driving. Career and circuit records start in 2018, or when the driver did.
+            </p>
+            <p>
+              Every pace gap is against the teammate, because it's the only comparison that takes the car out of it. {raceShort(data.races[0]?.race_name)} to{" "}
+              {raceShort(data.races[data.races.length - 1]?.race_name)} make up this season's figure.
+            </p>
+          </How>
+        </>
       )}
     </div>
   );

@@ -117,6 +117,15 @@ export type StrategyRecommendation = {
   team_id: string;
   current_lap: number;
   laps_remaining: number;
+  /** The car's situation on the lap being called. */
+  now: {
+    position: number;
+    compound: string;
+    tyre_age: number;
+    gap_ahead: number | null;
+    driver_ahead: string | null;
+    gap_behind: number | null;
+  };
   n_simulations: number;
   n_candidates_evaluated: number;
   /** Independent cross-checks from the Win Probability / Race Position
@@ -380,6 +389,9 @@ export type RacePlan = {
   compound_choice_is_decisive: boolean;
   start_tyre_basis: string;
   start_tyre_share: number | null;
+  /** What cars most often start on here, whatever the plan picked. */
+  usual_start_compound: string | null;
+  usual_start_share: number | null;
   stops: PlannedStop[];
   expected_finish: number;
   win_probability: number;
@@ -435,6 +447,8 @@ export type LongRunDriver = {
   gap: number;
   sd: number | null;
   push_laps: number;
+  /** False when the average is over too few laps to rank; those come last. */
+  ranked: boolean;
   compounds: string[];
   deg_soft: number | null;
   deg_medium: number | null;
@@ -447,6 +461,7 @@ export type LongRunTeam = {
   mean_lap: number;
   gap: number;
   push_laps: number;
+  ranked: boolean;
   deg_soft: number | null;
   deg_medium: number | null;
   deg_hard: number | null;
