@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date as date_type
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Circuit(BaseModel):
@@ -547,6 +547,8 @@ class RacePlanResponse(BaseModel):
     # "simulation", or "most common start here" when the starting tyres tied (race_plan.plan.choose_start_tyre)
     start_tyre_basis: str
     start_tyre_share: float | None  # share of cars at this circuit that started on the chosen tyre
+    usual_start_compound: str | None  # what cars have most often started on here, whatever the plan picked
+    usual_start_share: float | None
     stops: list[PlannedStopOut]
     # The recommended plan, as the simulation scores it — including the
     # credit it gives the plan's strategy, which real races don't bear out
@@ -559,8 +561,6 @@ class RacePlanResponse(BaseModel):
     # number (race_plan/grid_sensitivity.py).
     typical_expected_finish: float | None
     typical_win_probability: float | None
-    usual_start_compound: str | None  # what cars have most often started on here, whatever the plan picked
-    usual_start_share: float | None
     typical_points_probability: float | None
     typical_expected_points: float | None
     strategy_edge_note: str
@@ -668,9 +668,10 @@ class LongRunDriver(BaseModel):
     code: str
     team_id: str
     mean_lap: float
-    gap: float
+    gap: float  # negative for a quick average over too few laps to rank
     sd: float | None
     push_laps: int
+    ranked: bool  # False: fewer than MIN_RANKED_LAPS push laps, listed at the bottom
     compounds: list[str]
     deg_soft: float | None
     deg_medium: float | None
@@ -682,10 +683,10 @@ class LongRunTeam(BaseModel):
     team_name: str
     drivers: list[str]
     mean_lap: float
-    gap: float  # negative for a quick average over too few laps to rank
+    gap: float
     push_laps: int
+    ranked: bool
     deg_soft: float | None
-    ranked: bool  # False: fewer than MIN_RANKED_LAPS push laps, listed at the bottom
     deg_medium: float | None
     deg_hard: float | None
 
@@ -699,7 +700,6 @@ class LongRunLap(BaseModel):
     compound: str | None
     tyre_age: float | None
     lap_time: float
-    ranked: bool
 
 
 class LongRunWear(BaseModel):
@@ -724,3 +724,250 @@ class LongRuns(BaseModel):
     wear: list[LongRunWear]
     practice_in_plan: bool
     evidence: str
+
+
+# --- Races already run (race_history/) ---------------------------------------
+
+
+class StoryLine(BaseModel):
+    title: str
+    text: str
+
+
+class LapSpan(BaseModel):
+    """Laps under a safety car ("sc"), a virtual one ("vsc") or a red flag ("red")."""
+
+    kind: str
+    from_: int = Field(alias="from")
+    to: int
+
+
+class Stint(BaseModel):
+    compound: str | None
+    from_: int = Field(alias="from")
+    to: int
+    used: bool | None  # the set had laps on it already
+    free: bool  # fitted under a red flag
+    lap_s: float | None  # median green lap
+    pace: float | None  # s/lap against the average car on the same laps, tyres and fuel taken out
+
+
+class PitVisit(BaseModel):
+    lap: int
+    kind: str  # "tyres", "red_flag" (free), or "no_tyres" (a drive-through or a penalty)
+    under: str  # "green", "sc", "vsc" or "red"
+    tyre_on: str | None
+    pit_s: float | None  # entry line to exit line
+
+
+class PlacesByCause(BaseModel):
+    """Adds up to the grid place minus the finishing place, for every car."""
+
+    start: int
+    on_track: int
+    stops: int
+    red_flag: int
+    retired: int
+    penalties: int
+
+
+class ReportCar(BaseModel):
+    driver_id: str
+    code: str
+    name: str
+    surname: str
+    team_id: str
+    grid: int  # 0: started from the pit lane
+    position: int
+    status: str
+    classified: bool
+    started: bool
+    laps: int
+    laps_down: int
+    points: float
+    gap_s: float | None  # official, to the winner; None for cars a lap down or out
+    best_lap: float | None
+    pace: float | None  # s/lap behind the quickest, on equal tyres at the same moment
+    pace_se: float | None
+    pace_laps: int
+    gains: PlacesByCause | None
+    passes: int | None
+    passed: int | None
+    stops: int | None
+    laps_led: int | None
+    tyre_care: float | None  # wear beyond what its tyres should have shown, s/lap per lap; positive is harder on them
+    tyre_care_se: float | None
+    stints: list[Stint]
+    visits: list[PitVisit]
+    places: list[int | None]  # at the end of each lap
+    gaps: list[float | None]  # to the leader, at the end of each lap
+
+
+class PitFight(BaseModel):
+    lap: int
+    chaser: str
+    target: str
+    kind: str  # "undercut": the chaser stopped first; "overcut": it stayed out longer
+    worked: bool
+    answer_lap: int
+
+
+class Penalty(BaseModel):
+    driver_id: str
+    lap: int | None
+    penalty: str
+    reason: str | None
+
+
+class RaceCompound(BaseModel):
+    compound: str
+    wet: bool
+    cars: int
+    started: int  # cars that started on it
+    stints: int
+    laps: int
+    share: float  # of all laps driven
+    typical: float | None  # laps, for stints ended by a tyre change
+    longest: int
+    longest_by: str
+    measured_laps: int
+    level: float | None  # new, against a new set of the race's reference compound; positive is slower
+    level_se: float | None
+    wear: float | None  # s/lap lost with each lap of age
+    wear_se: float | None
+
+
+class TyreAge(BaseModel):
+    compound: str
+    age_from: int
+    age_to: int
+    pace: float  # s/lap against the reference compound's first laps
+    se: float
+    laps: int
+
+
+class Crossover(BaseModel):
+    from_: int = Field(alias="from")
+    to: int
+    quicker: str  # "slicks" or "wet-weather tyres"
+    by: float  # s/lap, at most
+
+
+class RaceTyres(BaseModel):
+    compounds: list[RaceCompound]  # softest first
+    reference: str | None  # None: a wet race, or too little running to compare tyres
+    curve: list[TyreAge]
+    wear: float | None
+    usual_wear: float | None  # the season's average
+    stop_cost_s: float | None  # against staying out, green flag
+    by_stops: list[float] | None  # seconds lost with one, two and three stops, on wear alone
+    crossover: list[Crossover]
+
+
+class StopLaps(BaseModel):
+    first: int
+    usual: float
+    last: int
+
+
+class RacePlanRun(BaseModel):
+    """One order of compounds, and the finishers who ran it."""
+
+    compounds: list[str]
+    drivers: list[str]
+    best: int
+    finish: float
+    gained: float
+    changes: list[StopLaps]
+
+
+class RacePhase(BaseModel):
+    kind: str  # "green", "sc", "vsc" or "red"
+    from_: int = Field(alias="from")
+    to: int
+    leader: str | None  # at its end
+    passes: int
+    stops: int
+    out: list[str]
+    quickest: list[str]  # cars that can't be told from the quickest; empty when more than three
+    quickest_by: float | None  # s/lap, when one car was clear
+
+
+class SeasonUsual(BaseModel):
+    margin_s: float | None
+    lead_changes: float | None
+    passes: float | None
+    not_classified: float | None
+    stops_per_car: float | None
+
+
+class RaceReport(BaseModel):
+    race_id: str
+    season: int
+    round: int
+    name: str
+    date: str
+    circuit_id: str
+    circuit_name: str | None
+    laps: int
+    has_laps: bool  # False for Italy 2018, which has a result and no lap data
+    wet: bool
+    track_temp: float | None
+    margin_s: float | None
+    lead_changes: float | None
+    passes: float | None
+    not_classified: int
+    stops_per_car: float | None
+    pit_lane_s: float | None
+    season_usual: SeasonUsual
+    story: list[StoryLine]
+    spans: list[LapSpan]
+    cars: list[ReportCar]
+    tyres: RaceTyres | None
+    strategies: list[RacePlanRun]
+    phases: list[RacePhase]
+    undercuts: list[PitFight]
+    penalties: list[Penalty] | None  # None: race control's messages weren't collected
+    timing_faults: list[str]  # drivers whose laps contradict the official result
+
+
+class StatInfo(BaseModel):
+    key: str
+    group: str
+    name: str
+    what: str
+    unit: str
+    digits: int
+    low_first: bool
+    signed: bool
+    by: list[str]
+
+
+class StatSeason(BaseModel):
+    season: int
+    value: float
+    n: int
+
+
+class StatRow(BaseModel):
+    id: str
+    name: str
+    race_id: str | None
+    driver_id: str | None
+    team_id: str | None
+    value: float
+    low: float | None  # 95% range; None for totals, single races and very few races
+    high: float | None
+    n: int
+    ranked: bool  # False: rests on fewer than `least`
+    rank: int | None  # equal values share one; None for seasons, and where ranked is False
+    seasons: list[StatSeason]
+
+
+class StatAnswer(BaseModel):
+    stat: StatInfo
+    by: str
+    races: int
+    of: str  # what n counts: "starts", "races" or "undercuts"
+    least: int
+    rows: list[StatRow]
