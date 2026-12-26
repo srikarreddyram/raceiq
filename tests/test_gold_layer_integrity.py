@@ -9,6 +9,9 @@ this session found and fixed at the SQL source:
   "lap times" a 2024 red flag left in an early version of this table).
 - historical_sc_rate / historical_dnf_rate must be valid probabilities
   wherever they're populated at all.
+- Gaps to the leader must agree with the running order (regression test
+  for gaps summed from lap times with blanks in them, which were out by a
+  lap or more on 29% of laps).
 - No duplicate (race_id, driver_id, lap_number) rows — the grain
   gold.race_features promises everything downstream.
 """
@@ -93,3 +96,25 @@ def test_circuit_mapping_has_no_known_bad_mismatches():
             f"Abu Dhabi race(s) resolved to the wrong circuit_id: "
             f"{yas_races[yas_races['circuit_id'] != 'yas_marina'][['race_id', 'circuit_id']].to_dict('records')}"
         )
+
+
+def test_gaps_agree_with_the_running_order():
+    """On any lap, a car further back can't have a smaller gap, and the
+    leader's is zero. Summing lap times broke both wherever FastF1 left a
+    lap time blank (pipelines/silver/laps.py)."""
+    con = get_connection()
+    try:
+        disagreeing, pairs = con.execute(
+            """
+            WITH ordered AS (
+                SELECT gap_to_leader - LAG(gap_to_leader) OVER (PARTITION BY race_id, lap_number ORDER BY current_position) AS step
+                FROM gold.lap_features WHERE current_position IS NOT NULL AND gap_to_leader IS NOT NULL
+            )
+            SELECT COUNT(*) FILTER (WHERE step < -0.05), COUNT(step) FROM ordered
+            """
+        ).fetchone()
+        worst_leader_gap = con.execute("SELECT MAX(gap_to_leader) FROM gold.lap_features WHERE current_position = 1").fetchone()[0]
+    finally:
+        con.close()
+    assert disagreeing / pairs < 0.001, f"{disagreeing} of {pairs} gaps contradict the running order"
+    assert worst_leader_gap < 0.05, f"a race leader is shown {worst_leader_gap:.1f}s behind the leader"

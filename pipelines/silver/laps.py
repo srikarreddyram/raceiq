@@ -10,13 +10,17 @@ Three things happen here that don't happen in Bronze:
    enters the pits and `PitOutTime` on the *next* lap (the out-lap) — the
    stop's duration is the gap between those two timestamps, which requires
    looking at adjacent rows for the same driver.
-3. **Gap to leader**: derived from each driver's cumulative race time
-   (running sum of lap times) compared to the minimum cumulative time at
-   that lap number. This is an approximation — it compares cars at the
-   same lap *count*, which is exact for lead-lap cars but not fully
-   correct once a car is lapped. A precise version would use OpenF1's
-   `/intervals` endpoint (not yet ingested) rather than derive it from lap
-   times.
+3. **Gap to leader**: when each car crossed the line at the end of a lap,
+   against the first car to finish that lap number. That is exact for
+   lead-lap cars but not fully correct once a car is lapped, since it
+   compares cars at the same lap *count*.
+
+   It used to be a running sum of lap times, and FastF1 leaves a lap time
+   blank when the lap is very slow (over 150 s: red flags, safety cars,
+   rain) or, in some races, on lap 1. The sum skipped the blank, so that
+   car's race came out a lap shorter than it was, it became the "leader",
+   and everyone's gap was out by a lap time or more: by over 2 s on 29% of
+   laps, in 109 of 189 races. The finishing line's own clock has no blanks.
 4. **Stints that are really stints**: FastF1 starts a new `Stint` every
    time a car goes through the pit lane, tyre change or not. When a race
    is neutralised and the field is routed through the pits — Canada 2025
@@ -87,9 +91,10 @@ def build(con: duckdb.DuckDBPyConnection) -> None:
         laps["pit_in_time_seconds"].notna(), laps["_next_pit_out"] - laps["pit_in_time_seconds"], np.nan
     )
 
-    laps["cumulative_time_seconds"] = laps.groupby(["race_id", "driver"])["lap_time_seconds"].cumsum()
-    leader_time = laps.groupby(["race_id", "lap_number"])["cumulative_time_seconds"].transform("min")
-    laps["gap_to_leader"] = laps["cumulative_time_seconds"] - leader_time
+    # A car that stopped on track gets a last lap that "ends" where it
+    # parked, and no position: it never crossed the line.
+    crossed = laps["lap_end_time_seconds"].where(laps["position"].notna())
+    laps["gap_to_leader"] = crossed - crossed.groupby([laps["race_id"], laps["lap_number"]]).transform("min")
 
     laps["lap_id"] = laps["race_id"] + "_" + laps["driver"] + "_" + laps["lap_number"].astype(str)
 
