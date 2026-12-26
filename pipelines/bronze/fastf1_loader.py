@@ -8,6 +8,10 @@ structural guarantee, the columns are not. This is also where FastF1's
 Timedelta columns (LapTime, sector times, weather sample offsets) become
 plain float seconds, since DuckDB/dbt work with those far more naturally
 than pandas Timedeltas.
+
+Sessions FastF1 couldn't supply are built from OpenF1 in the same shape
+(ingestion/openf1/session_tables.py) and kept in their own folder. A
+session held from both is read from FastF1's, and `_source` says which.
 """
 
 from __future__ import annotations
@@ -18,20 +22,36 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from ingestion.openf1.session_tables import DERIVED_SOURCE
 from pipelines.bronze.common import write_bronze_table
 
 logger = logging.getLogger(__name__)
 
 
+def _session_files(raw_root: Path, table: str) -> list[tuple[str, Path]]:
+    """(source, file) for one table of every session, FastF1's where there
+    is one. Decided per session, not per file, so one session's laps never
+    sit beside the other source's track status."""
+    from_fastf1 = {path.parent.parts[-3:] for path in raw_root.glob("fastf1/*/*/*/results.parquet")}
+    files = [("fastf1", path) for path in sorted(raw_root.glob(f"fastf1/*/*/*/{table}.parquet"))]
+    files += [
+        ("openf1", path)
+        for path in sorted(raw_root.glob(f"{DERIVED_SOURCE}/*/*/*/{table}.parquet"))
+        if path.parent.parts[-3:] not in from_fastf1
+    ]
+    return files
+
+
 def _read_all(raw_root: Path, table: str) -> pd.DataFrame:
     """Read every raw file for one FastF1 table, tagging season/round/session_type from its path."""
     frames = []
-    for path in sorted(raw_root.glob(f"fastf1/*/*/*/{table}.parquet")):
+    for source, path in _session_files(raw_root, table):
         season, round_number, session_type = path.parts[-4], path.parts[-3], path.parts[-2]
         frame = pd.read_parquet(path)
         frame["season"] = int(season)
         frame["round"] = int(round_number)
         frame["session_type"] = session_type
+        frame["_source"] = source
         frames.append(frame)
 
     if not frames:
@@ -59,6 +79,9 @@ def load_laps(raw_root: Path, con: duckdb.DuckDBPyConnection) -> None:
             "team": laps["Team"],
             "lap_number": laps["LapNumber"].astype("Int64"),
             "lap_start_time_seconds": _seconds(laps["LapStartTime"]),
+            # When the car crossed the line. Present on every lap, unlike the
+            # lap time, which FastF1 leaves blank for very slow ones.
+            "lap_end_time_seconds": _seconds(laps["Time"]),
             "lap_time_seconds": _seconds(laps["LapTime"]),
             "sector1_time_seconds": _seconds(laps["Sector1Time"]),
             "sector2_time_seconds": _seconds(laps["Sector2Time"]),
@@ -73,7 +96,7 @@ def load_laps(raw_root: Path, con: duckdb.DuckDBPyConnection) -> None:
             "track_status": laps["TrackStatus"],
             "position": laps["Position"],
             "is_accurate": laps["IsAccurate"],
-            "_source": "fastf1",
+            "_source": laps["_source"],
             "_ingested_at": laps["_ingested_at"],
         }
     )
@@ -100,7 +123,7 @@ def load_weather(raw_root: Path, con: duckdb.DuckDBPyConnection) -> None:
             "rainfall": weather["Rainfall"],
             "wind_direction": weather["WindDirection"],
             "wind_speed": weather["WindSpeed"],
-            "_source": "fastf1",
+            "_source": weather["_source"],
             "_ingested_at": weather["_ingested_at"],
         }
     )
@@ -125,7 +148,7 @@ def load_track_status(raw_root: Path, con: duckdb.DuckDBPyConnection) -> None:
             "session_offset_seconds": _seconds(status["Time"]),
             "status_code": status["Status"],
             "message": status["Message"],
-            "_source": "fastf1",
+            "_source": status["_source"],
             "_ingested_at": status["_ingested_at"],
         }
     )
@@ -156,7 +179,7 @@ def load_results(raw_root: Path, con: duckdb.DuckDBPyConnection) -> None:
             "status": results["Status"],
             "points": results["Points"],
             "laps_completed": results["Laps"],
-            "_source": "fastf1",
+            "_source": results["_source"],
             "_ingested_at": results["_ingested_at"],
         }
     )
@@ -181,7 +204,7 @@ def load_race_meta(raw_root: Path, con: duckdb.DuckDBPyConnection) -> None:
             "circuit_id": meta["circuit_id"],
             "name": meta["name"],
             "date": meta["date"],
-            "_source": "fastf1",
+            "_source": meta["_source"],
             "_ingested_at": meta["_ingested_at"],
         }
     )

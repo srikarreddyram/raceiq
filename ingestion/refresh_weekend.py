@@ -45,6 +45,7 @@ from ingestion.config import IngestionConfig, load_config
 from ingestion.ergast import client as ergast_client
 from ingestion.ergast.ingest import ingest_circuits, ingest_schedule
 from ingestion.raw_writer import write_json
+from ingestion.session_source import fastf1_is_open, ingest_from_openf1, session_ingested
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +98,8 @@ def rounds_to_refresh(races: list[dict], season: int, today: date, config: Inges
         round_number = str(int(race["round"]))
         race_date = date.fromisoformat(race["date"])
         if race_date <= today:
-            complete = _exists(config, "ergast", str(season), round_number, "results.json") and _exists(
-                config, "fastf1", str(season), round_number, "R", "results.parquet"
+            complete = _exists(config, "ergast", str(season), round_number, "results.json") and session_ingested(
+                config, season, int(round_number), "R"
             )
             # The weather archive catches up a week later: come back for it.
             circuit_id = race.get("Circuit", {}).get("circuitId")
@@ -155,26 +156,35 @@ def refresh_round(season: int, race: dict, config: IngestionConfig, today: date)
 
     _refresh_ergast(season, round_number, config, report)
 
-    for session_type in weekend_sessions(race):
-        if _exists(config, "fastf1", str(season), str(round_number), session_type, "results.parquet"):
-            continue
-        try:
-            _backfill_fastf1(season, round_number, config, session_type)
-        except Exception as error:
-            # Not run yet, or not published yet.
-            logger.info("FastF1 %s not available for %s round %s: %s", session_type, season, round_number, error)
-        if _exists(config, "fastf1", str(season), str(round_number), session_type, "results.parquet"):
-            report.fetched.append(session_type)
-        else:
-            report.not_available.append(session_type)
-
     race_day = date.fromisoformat(race["date"])
     if race_day <= today:
-        circuit = race["Circuit"]
+        # Before the sessions: the race's own tables may be built from this.
         try:
             _backfill_openf1(season, round_number, race["date"], config)
         except Exception as error:
             logger.info("OpenF1 not available for %s round %s: %s", season, round_number, error)
+
+    for session_type in weekend_sessions(race):
+        if session_ingested(config, season, round_number, session_type):
+            continue
+        if fastf1_is_open(season):
+            try:
+                _backfill_fastf1(season, round_number, config, session_type)
+            except Exception as error:
+                # Not run yet, or not published yet.
+                logger.info("FastF1 %s not available for %s round %s: %s", session_type, season, round_number, error)
+        if not session_ingested(config, season, round_number, session_type):
+            try:
+                ingest_from_openf1(season, race, session_type, config)
+            except Exception as error:
+                logger.warning("OpenF1 %s failed for %s round %s: %s", session_type, season, round_number, error)
+        if session_ingested(config, season, round_number, session_type):
+            report.fetched.append(session_type)
+        else:
+            report.not_available.append(session_type)
+
+    if race_day <= today:
+        circuit = race["Circuit"]
         if (today - race_day).days >= WEATHER_ARCHIVE_LAG_DAYS:
             try:
                 _backfill_weather(

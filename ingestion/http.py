@@ -16,13 +16,17 @@ from ingestion.config import IngestionConfig
 
 logger = logging.getLogger(__name__)
 
+TOO_MANY_REQUESTS = 429
+RATE_LIMIT_WAIT_SECONDS = 15
+
 
 def get_json(url: str, config: IngestionConfig, params: dict[str, Any] | None = None) -> Any:
     """GET a JSON endpoint, retrying only on transient failures.
 
     A 4xx response (bad request, no data for this key) will not change on
     retry, so it's raised immediately instead of burning the retry budget —
-    only network errors and 5xx responses are retried with backoff.
+    only network errors, 5xx responses and 429 (asked too fast, which
+    waiting does fix) are retried with backoff.
     """
     last_error: Exception | None = None
 
@@ -32,9 +36,14 @@ def get_json(url: str, config: IngestionConfig, params: dict[str, Any] | None = 
             response.raise_for_status()
             return response.json()
         except requests.HTTPError as error:
-            if error.response is not None and 400 <= error.response.status_code < 500:
+            status = error.response.status_code if error.response is not None else None
+            if status is not None and 400 <= status < 500 and status != TOO_MANY_REQUESTS:
                 raise
             last_error = error
+            if status == TOO_MANY_REQUESTS and attempt < config.max_retries:
+                logger.warning("Rate limited by %s — waiting %ss", url, RATE_LIMIT_WAIT_SECONDS)
+                time.sleep(RATE_LIMIT_WAIT_SECONDS)
+                continue
         except requests.RequestException as error:
             last_error = error
 

@@ -34,6 +34,7 @@ from ingestion.ergast.ingest import ingest_circuits, ingest_round
 from ingestion.fastf1.ingest import ingest_session as ingest_fastf1_session
 from ingestion.openf1 import client as openf1_client
 from ingestion.openf1.ingest import ingest_session as ingest_openf1_session
+from ingestion.session_source import fastf1_is_open, ingest_from_openf1, session_ingested
 from ingestion.weather.ingest import ingest_circuit_weather
 
 logger = logging.getLogger(__name__)
@@ -141,18 +142,29 @@ def backfill_season(season: int, config: IngestionConfig) -> None:
         except Exception:
             logger.exception("Ergast ingestion failed for %s round %s", season, round_number)
 
-        for session_type in config.fastf1_session_types:
-            try:
-                _backfill_fastf1(season, round_number, config, session_type)
-            except Exception:
-                logger.exception(
-                    "FastF1 ingestion failed for %s round %s %s", season, round_number, session_type
-                )
-
+        # Before the sessions: a race's own tables may be built from this.
         try:
             _backfill_openf1(season, round_number, race_date, config)
         except Exception:
             logger.exception("OpenF1 ingestion failed for %s round %s", season, round_number)
+
+        for session_type in config.fastf1_session_types:
+            if session_ingested(config, season, round_number, session_type):
+                continue
+            if fastf1_is_open(season):
+                try:
+                    _backfill_fastf1(season, round_number, config, session_type)
+                except Exception:
+                    logger.exception(
+                        "FastF1 ingestion failed for %s round %s %s", season, round_number, session_type
+                    )
+            if not session_ingested(config, season, round_number, session_type):
+                try:
+                    ingest_from_openf1(season, race, session_type, config)
+                except Exception:
+                    logger.exception(
+                        "OpenF1 ingestion failed for %s round %s %s", season, round_number, session_type
+                    )
 
         try:
             _backfill_weather(circuit_id, latitude, longitude, race_date, config)
