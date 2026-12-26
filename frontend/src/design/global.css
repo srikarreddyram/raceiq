@@ -107,6 +107,24 @@ table.t tbody tr.pick:hover td { background: var(--wash); }
 .beside { margin-top: -52px; }
 .phone-only { display: none; }
 
+.jump { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 22px; font-size: 15px; font-weight: 600; }
+.jump a { color: var(--ink-2); text-underline-offset: 4px; }
+
+/* The account of a race: a name for each turn, and what happened. */
+.told > div { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 0 20px; padding: 9px 0; border-top: 1px solid var(--rule); }
+.told > div:first-child { border-top: 0; padding-top: 0; }
+.told dt { font-weight: 700; }
+.told dd { max-width: 62ch; }
+
+/* A ranked table with its bars drawn in a column. */
+table.ranked .bars { width: 46%; min-width: 120px; padding-left: 24px; }
+table.ranked td:first-child { width: 26px; }
+table.ranked .bars > div { position: relative; height: 18px; }
+table.ranked .bars i { position: absolute; top: 2px; bottom: 2px; min-width: 1px; }
+table.ranked .bars b { position: absolute; top: 8px; height: 2px; }
+table.ranked .bars u { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--ink); }
+button.plain { background: none; border: 0; padding: 0; cursor: pointer; font-weight: inherit; text-align: left; }
+
 /* ---- Controls ----------------------------------------------------------- */
 .controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-end; }
 .field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; font-weight: 600; color: var(--ink-3); min-width: 0; }
@@ -135,6 +153,10 @@ select.ctl {
 .tabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--ink); }
 
 /* Drivers to highlight: like tabs, but several at once, each underlined in its own colour. */
+.picks { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-bottom: 14px; }
+.picks button { background: none; border: 0; padding: 2px 0 3px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--ink-3); border-bottom: 4px solid transparent; }
+.picks button:hover { color: var(--ink); }
+.picks button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 
 /* The season as a strip of rounds. */
 .season { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(52px, 1fr); overflow-x: auto; border-bottom: 1px solid var(--rule); scrollbar-width: none; }
@@ -253,7 +275,12 @@ input[type="range"].lap::-moz-range-thumb { width: 14px; height: 24px; backgroun
   .fig dd { font-size: 28px; }
   .controls .field { flex: 1 1 130px; }
   .controls .field:first-child:has(select) { flex-basis: 100%; }
-  .not-phone { display: none; }
+  .not-phone, .not-phone-inline { display: none; }
+  .told > div { grid-template-columns: minmax(0, 1fr); }
+  table.ranked .bars { min-width: 90px; padding-left: 12px; }
+  /* Driver and race together fill a phone; the number matters more than its bar. */
+  table.ranked.one-race .bars { display: none; }
+  table.ranked.one-race td.l { white-space: normal; }
   .phone-only { display: block; }
   .versus-row { grid-template-columns: minmax(0, 1fr); margin-top: 6px; }
   .controls .ctl { width: 100%; }

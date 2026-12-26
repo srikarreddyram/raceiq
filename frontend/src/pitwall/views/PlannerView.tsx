@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import type { PlannedStop, RacePlan } from "../../api/types";
 import { useAsync } from "../../api/useAsync";
@@ -283,7 +284,7 @@ export function PlannerView() {
         {race && (
           <>
             {race.circuit_name}, {longDate(race.date)}
-            {p ? `, ${p.total_laps} laps${p.laps_known ? "" : " (assumed)"}` : ""}.{race.has_results ? "" : ` ${when(race.date)}`}
+            {p ? `, ${p.total_laps} laps${p.laps_known ? "" : " (assumed)"}` : ""}.{race.has_results ? <> <Link to={`/pitwall/races/${race.race_id}`}>See how it went</Link>.</> : ` ${when(race.date)}`}
           </>
         )}
       </Masthead>

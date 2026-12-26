@@ -70,6 +70,8 @@ const SEASON = [
 const PAGES = [
   { to: "/pitwall/weekend", name: "Race plan", what: "Tyres, pit windows and the odds for any driver at any race." },
   { to: "/pitwall/strategy", name: "During the race", what: "Pick a lap and see whether to stop now or stay out." },
+  { to: "/pitwall/races", name: "Past races", what: "What decided any Grand Prix since 2018, lap by lap." },
+  { to: "/pitwall/stats", name: "Stats", what: "Rank drivers, teams and circuits across all of them." },
   { to: "/pitwall/circuit", name: "Circuits", what: "Pit-lane cost, safety-car odds, tyre wear and the corners." },
   { to: "/pitwall/car", name: "Cars", what: "Where each car gains and loses time, and how it treats its tyres." },
   { to: "/pitwall/driver", name: "Drivers", what: "Pace against team-mates, starts, and form in the wet." },

@@ -522,3 +522,150 @@ export type RecordedRace = {
   } | null;
   top: PredictedCar[];
 };
+
+/* Races already run: race_history/ */
+
+export type LapSpan = { kind: "sc" | "vsc" | "red"; from: number; to: number };
+export type Stint = { compound: string | null; from: number; to: number; used: boolean | null; /** Fitted under a red flag. */ free: boolean; lap_s: number | null; /** Seconds a lap against the average car on the same laps. */ pace: number | null };
+export type PitVisit = {
+  lap: number;
+  kind: "tyres" | "red_flag" | "no_tyres";
+  under: "green" | "sc" | "vsc" | "red";
+  tyre_on: string | null;
+  pit_s: number | null;
+};
+export type Cause = "start" | "on_track" | "stops" | "red_flag" | "retired" | "penalties";
+export type ReportCar = {
+  driver_id: string;
+  code: string;
+  name: string;
+  surname: string;
+  team_id: string;
+  /** 0 is a pit-lane start. */
+  grid: number;
+  position: number;
+  status: string;
+  classified: boolean;
+  started: boolean;
+  laps: number;
+  laps_down: number;
+  points: number;
+  gap_s: number | null;
+  best_lap: number | null;
+  /** Seconds a lap behind the quickest, on equal tyres at the same point of the race. */
+  pace: number | null;
+  pace_se: number | null;
+  pace_laps: number;
+  gains: Record<Cause, number> | null;
+  passes: number | null;
+  passed: number | null;
+  stops: number | null;
+  laps_led: number | null;
+  /** Wear beyond what its tyres cost everyone else, s/lap per lap of age. */
+  tyre_care: number | null;
+  tyre_care_se: number | null;
+  stints: Stint[];
+  visits: PitVisit[];
+  places: (number | null)[];
+  gaps: (number | null)[];
+};
+export type RaceCompound = {
+  compound: string;
+  wet: boolean;
+  cars: number;
+  started: number;
+  stints: number;
+  laps: number;
+  share: number;
+  typical: number | null;
+  longest: number;
+  longest_by: string;
+  measured_laps: number;
+  level: number | null;
+  level_se: number | null;
+  wear: number | null;
+  wear_se: number | null;
+};
+export type TyreAge = { compound: string; age_from: number; age_to: number; pace: number; se: number; laps: number };
+export type RaceTyres = {
+  compounds: RaceCompound[];
+  /** Null for a wet race, or one with too little clean running to compare tyres. */
+  reference: string | null;
+  curve: TyreAge[];
+  wear: number | null;
+  usual_wear: number | null;
+  stop_cost_s: number | null;
+  /** Seconds lost over the race with one, two and three stops. */
+  by_stops: number[] | null;
+  crossover: { from: number; to: number; quicker: string; by: number }[];
+};
+export type RacePhase = {
+  kind: "green" | "sc" | "vsc" | "red";
+  from: number;
+  to: number;
+  leader: string | null;
+  passes: number;
+  stops: number;
+  out: string[];
+  quickest: string[];
+  quickest_by: number | null;
+};
+export type RacePlanRun = { compounds: string[]; drivers: string[]; best: number; finish: number; gained: number; changes: { first: number; usual: number; last: number }[] };
+export type RaceReport = {
+  race_id: string;
+  season: number;
+  round: number;
+  name: string;
+  date: string;
+  circuit_id: string;
+  circuit_name: string | null;
+  laps: number;
+  has_laps: boolean;
+  wet: boolean;
+  track_temp: number | null;
+  margin_s: number | null;
+  lead_changes: number | null;
+  passes: number | null;
+  not_classified: number;
+  stops_per_car: number | null;
+  pit_lane_s: number | null;
+  season_usual: { margin_s: number | null; lead_changes: number | null; passes: number | null; not_classified: number | null; stops_per_car: number | null };
+  story: { title: string; text: string }[];
+  spans: LapSpan[];
+  cars: ReportCar[];
+  tyres: RaceTyres | null;
+  strategies: RacePlanRun[];
+  phases: RacePhase[];
+  undercuts: { lap: number; chaser: string; target: string; kind: "undercut" | "overcut"; worked: boolean; answer_lap: number }[];
+  /** Null when race control's messages weren't collected for the race. */
+  penalties: { driver_id: string; lap: number | null; penalty: string; reason: string | null }[] | null;
+  timing_faults: string[];
+};
+
+export type StatBy = "driver" | "team" | "circuit" | "season" | "race";
+export type StatInfo = {
+  key: string;
+  group: string;
+  name: string;
+  what: string;
+  unit: string;
+  digits: number;
+  low_first: boolean;
+  signed: boolean;
+  by: StatBy[];
+};
+export type StatRow = {
+  id: string;
+  name: string;
+  race_id: string | null;
+  driver_id: string | null;
+  team_id: string | null;
+  value: number;
+  low: number | null;
+  high: number | null;
+  n: number;
+  ranked: boolean;
+  rank: number | null;
+  seasons: { season: number; value: number; n: number }[];
+};
+export type StatAnswer = { stat: StatInfo; by: StatBy; races: number; of: string; least: number; rows: StatRow[] };

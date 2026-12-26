@@ -37,5 +37,9 @@ export function niceAxis(lo: number, hi: number, target = 5): { ticks: number[];
   return { ticks, domain: [ticks[0], ticks[ticks.length - 1]], digits };
 }
 
+/** Lap numbers along the bottom, leaving room for the "Lap 69" that ends the axis. `px` is the axis's width. */
+export const lapTicks = (laps: number, px: number): number[] =>
+  niceAxis(0, laps, px < 480 ? 4 : 7).ticks.filter((t) => t > 0 && ((laps - t) / laps) * px > 60);
+
 /** Every nth category, so round labels never collide. */
 export const everyNth = (n: number, max = 12) => Math.max(0, Math.ceil(n / max) - 1);

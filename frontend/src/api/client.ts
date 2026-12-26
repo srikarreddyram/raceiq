@@ -27,8 +27,12 @@ import type {
   PitPlan,
   ProfileConfidencePoint,
   RacePlan,
+  RaceReport,
   SpeedProfile,
   Standings,
+  StatAnswer,
+  StatBy,
+  StatInfo,
   Race,
   SimulationOutcome,
   StrategyRecommendation,
@@ -107,6 +111,15 @@ export const api = {
 
   longRuns: (raceId: string, session?: string) =>
     request<LongRuns>(`/races/${raceId}/long-runs${session ? `?session=${session}` : ""}`),
+
+  raceReport: (raceId: string) => request<RaceReport>(`/races/${raceId}/report`),
+  stats: () => request<StatInfo[]>("/stats"),
+  stat: (key: string, q: { by: StatBy; first: number; last: number; circuit?: string; weather?: string }) => {
+    const p = new URLSearchParams({ by: q.by, first: String(q.first), last: String(q.last) });
+    if (q.circuit) p.set("circuit", q.circuit);
+    if (q.weather) p.set("weather", q.weather);
+    return request<StatAnswer>(`/stats/${key}?${p}`);
+  },
 
   modelHealth: () => request<ModelHealth[]>("/monitoring/models"),
   recordedPredictions: (season = 2026) => request<RecordedRace[]>(`/monitoring/predictions?season=${season}`),
