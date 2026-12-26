@@ -281,12 +281,12 @@ def get_long_runs(
         session=session,
         drivers=[
             {**{k: r[k] for k in ("driver_id", "code", "team_id", "mean_lap", "gap", "push_laps", "compounds")},
-             "sd": clean(r["sd"]), "deg_soft": clean(r["deg_soft"]), "deg_medium": clean(r["deg_medium"]), "deg_hard": clean(r["deg_hard"])}
+             "ranked": bool(r["ranked"]), "sd": clean(r["sd"]), "deg_soft": clean(r["deg_soft"]), "deg_medium": clean(r["deg_medium"]), "deg_hard": clean(r["deg_hard"])}
             for _, r in drivers.iterrows()
         ],
         teams=[
             {**{k: r[k] for k in ("team_id", "drivers", "mean_lap", "gap", "push_laps")},
-             "team_name": names.get(r["team_id"], str(r["team_id"]).replace("_", " ").title()),
+             "ranked": bool(r["ranked"]), "team_name": names.get(r["team_id"], str(r["team_id"]).replace("_", " ").title()),
              "deg_soft": clean(r["deg_soft"]), "deg_medium": clean(r["deg_medium"]), "deg_hard": clean(r["deg_hard"])}
             for _, r in teams.iterrows()
         ],

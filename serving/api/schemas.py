@@ -668,9 +668,10 @@ class LongRunTeam(BaseModel):
     team_name: str
     drivers: list[str]
     mean_lap: float
-    gap: float
+    gap: float  # negative for a quick average over too few laps to rank
     push_laps: int
     deg_soft: float | None
+    ranked: bool  # False: fewer than MIN_RANKED_LAPS push laps, listed at the bottom
     deg_medium: float | None
     deg_hard: float | None
 
@@ -684,6 +685,7 @@ class LongRunLap(BaseModel):
     compound: str | None
     tyre_age: float | None
     lap_time: float
+    ranked: bool
 
 
 class LongRunWear(BaseModel):

@@ -24,6 +24,32 @@ def test_push_laps_reproduce_a_published_long_run_analysis():
     assert df["gap"].min() == 0.0 and df.index[0] == "ANT"
 
 
+def test_a_thin_average_does_not_lead_the_ranking():
+    rows = [
+        {"code": "STR", "mean_lap": 88.9, "push_laps": 3},
+        {"code": "NOR", "mean_lap": 89.8, "push_laps": 9},
+        {"code": "VER", "mean_lap": 89.6, "push_laps": 6},
+    ]
+    df = long_runs._ranked(rows)
+    assert df["code"].tolist() == ["VER", "NOR", "STR"]
+    assert df["ranked"].tolist() == [True, True, False]
+    assert df["gap"].tolist() == pytest.approx([0.0, 0.2, -0.7])
+    # With nobody over the bar the quickest still leads.
+    assert long_runs._ranked(rows[:1])["ranked"].all()
+
+
+def test_qualifying_runs_with_cool_down_laps_are_not_long_runs():
+    # FP2 at Interlagos: Antonelli's run on hards mixed quick laps with laps
+    # around 101 s, and two of the slow ones counted as race pace.
+    laps = long_runs.practice_laps("2026_20")
+    if laps.empty:
+        pytest.skip("Interlagos 2026 practice isn't in this warehouse")
+    fp2 = laps[(laps["session"] == "FP2") & laps["push"]]
+    assert fp2["lap_time"].max() < 1.06 * fp2["lap_time"].median()
+    runs = laps[laps["long_run"]].groupby(["session", "code", "run"])["push"].mean()
+    assert (runs >= long_runs.MIN_PUSH_SHARE).all()
+
+
 def test_degradation_tells_friday_story():
     # Ferrari off on softs, McLaren barely: the story the published analysis told.
     df = _sepang()

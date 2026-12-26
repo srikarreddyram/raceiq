@@ -12,7 +12,11 @@ A long run is MIN_RUN_LAPS or more consecutive laps on one set of tyres
 that are timed, accurately timed, not in or out of the pits, and set under
 green flags. Its push laps are the ones within PUSH_LAP_BAND of the run's
 median lap time, which drops a lap lost in traffic, a cool-down lap and
-the odd quick first lap on fresh rubber. Checked against a published FP2
+the odd quick first lap on fresh rubber. At least MIN_PUSH_SHARE of the
+run has to be push laps: a car alternating a quick lap with cool-down laps
+stays out for five laps too, and one stray lap near the median used to
+count as race pace (285 of 1,658 runs in 2025-26, some of them 25 seconds
+a lap off it). Checked against a published FP2
 long-run analysis of the 2026 race at Sepang: it reproduces the lap counts
 and averages (Antonelli 11 laps, 104.48 s; Leclerc 7, 104.800; Stroll 5,
 106.953).
@@ -43,6 +47,8 @@ from models.common.db import get_connection
 PRACTICE_SESSIONS = ("FP1", "FP2", "FP3")
 MIN_RUN_LAPS = 5
 PUSH_LAP_BAND = 0.015  # within 1.5% of the run's median
+MIN_PUSH_SHARE = 0.5  # of a run's laps; fewer and it's a qualifying run with cool-down laps
+MIN_RANKED_LAPS = 5  # push laps; fewer and the average is listed below the ranking, not in it
 MIN_DEGRADATION_LAPS = 6  # fewer push laps on a compound than this and no slope is fitted
 # The whole field's figure feeds the plan's tyre wear, so it needs more:
 # Singapore 2026's single practice session gave 18 hard-tyre push laps
@@ -134,7 +140,10 @@ def practice_laps(race_id: str) -> pd.DataFrame:
     run_size = in_clean.groupby(run_key)["lap_time"].transform("size")
     run_median = in_clean.groupby(run_key)["lap_time"].transform("median")
     long = run_size >= MIN_RUN_LAPS
-    push = long & ((in_clean["lap_time"] - run_median).abs() <= PUSH_LAP_BAND * run_median)
+    near = (in_clean["lap_time"] - run_median).abs() <= PUSH_LAP_BAND * run_median
+    near_share = near.groupby([in_clean[k] for k in run_key]).transform("mean")
+    long &= near_share >= MIN_PUSH_SHARE
+    push = long & near
     laps["long_run"] = False
     laps["push"] = False
     laps.loc[in_clean.index, "long_run"] = long
@@ -169,6 +178,20 @@ def _slope(age: pd.Series, lap_time: pd.Series, run: pd.Series) -> float | None:
     return float((a * t).sum() / denominator)
 
 
+def _ranked(rows: list[dict]) -> pd.DataFrame:
+    """Quickest first, with the gap to the quickest. An average over fewer
+    than MIN_RANKED_LAPS goes to the bottom and nobody's gap is measured
+    from it: three laps by Stroll led FP2 at Abu Dhabi 2026, and in 6 of 29
+    FP2 sessions of 2025-26 the leader had fewer than five."""
+    out = pd.DataFrame(rows)
+    out["ranked"] = out["push_laps"] >= MIN_RANKED_LAPS
+    if not out["ranked"].any():
+        out["ranked"] = True  # nothing better to measure from
+    out = out.sort_values(["ranked", "mean_lap"], ascending=[False, True]).reset_index(drop=True)
+    out["gap"] = out["mean_lap"] - out["mean_lap"].iloc[0]
+    return out
+
+
 def summary(race_id: str, session: str | None = None) -> pd.DataFrame:
     """One row per driver: push-lap pace, spread and count, the gap to the
     quickest, compounds run, and degradation per compound (s/lap per lap
@@ -201,9 +224,7 @@ def summary(race_id: str, session: str | None = None) -> pd.DataFrame:
             row[f"deg_{compound.lower()}"] = None if raw is None else raw - fuel
             row[f"laps_{compound.lower()}"] = int(len(on))
         rows.append(row)
-    out = pd.DataFrame(rows).sort_values("mean_lap").reset_index(drop=True)
-    out["gap"] = out["mean_lap"] - out["mean_lap"].iloc[0]
-    return out
+    return _ranked(rows)
 
 
 def team_summary(race_id: str, session: str | None = None) -> pd.DataFrame:
@@ -229,9 +250,7 @@ def team_summary(race_id: str, session: str | None = None) -> pd.DataFrame:
             row[f"deg_{compound.lower()}"] = None if raw is None else raw - fuel
             row[f"laps_{compound.lower()}"] = int(len(on))
         rows.append(row)
-    out = pd.DataFrame(rows).sort_values("mean_lap").reset_index(drop=True)
-    out["gap"] = out["mean_lap"] - out["mean_lap"].iloc[0]
-    return out
+    return _ranked(rows)
 
 
 def field_degradation(race_id: str) -> dict[str, float | None]:
