@@ -80,36 +80,43 @@ def _ci(values: pd.Series) -> list[float] | None:
     return [float(v.mean()) - half, float(v.mean()) + half]
 
 
+def _short(name: str) -> str:
+    """"Haas F1 Team" is how the results feed writes it; nobody says it that way."""
+    short = name.removesuffix(" F1 Team").strip()
+    return {"RB": "Racing Bulls"}.get(short, short)
+
+
 def _reading(name: str, speed: float, pace: float, best_circuit: str | None, best_delta: float | None, season: int) -> str:
     fast_straight = speed > SPEED_NOISE_KPH
     slow_straight = speed < -SPEED_NOISE_KPH
     quick = pace < -PACE_NOISE_S
     slow = pace > PACE_NOISE_S
+    name = _short(name)
     sp = f"{abs(speed):.1f} km/h {'quicker' if speed > 0 else 'slower'} than the field through the speed trap"
-    pc = f"{abs(pace):.2f} s/lap {'faster' if pace < 0 else 'slower'} over a lap"
+    pc = f"{abs(pace):.2f} s a lap {'quicker' if pace < 0 else 'slower'} overall"
     if fast_straight and quick:
-        text = f"{name} is {sp} and {pc}: quick everywhere — strong power and an efficient car, not a trade-off."
+        text = f"{name} is {sp} and {pc}. It's quick on the straights and in the corners, which points to strong power and an efficient car."
     elif fast_straight and slow:
-        text = f"{name} is {sp} but {pc}: the time is going in the corners — a car short on downforce, or trimmed for low drag."
+        text = f"{name} is {sp} but {pc}. The time is going in the corners: the car is short on downforce, or trimmed for low drag."
     elif slow_straight and quick:
-        text = f"{name} is {sp} yet {pc}: it's winning the corners — a high-downforce car paying for it in drag."
+        text = f"{name} is {sp} yet {pc}. It makes its time in the corners, with downforce it pays for in drag."
     elif slow_straight and slow:
-        text = f"{name} is {sp} and {pc}: down on both, straights and corners alike."
+        text = f"{name} is {sp} and {pc}. It loses time on the straights and in the corners."
     elif quick:
-        text = f"{name} is level with the field on the straights and {pc}: the advantage is in the corners."
+        text = f"{name} is level with the field on the straights and {pc}. Its advantage is in the corners."
     elif slow:
-        text = f"{name} is level with the field on the straights and {pc}: it's losing time in the corners."
+        text = f"{name} is level with the field on the straights and {pc}. It's losing time in the corners."
     elif fast_straight:
-        text = f"{name} is {sp} and level on overall pace: straight-line speed traded for cornering."
+        text = f"{name} is {sp} and level on overall pace. It gives back in the corners what it gains on the straights."
     elif slow_straight:
-        text = f"{name} is {sp} and level on overall pace: cornering bought with drag."
+        text = f"{name} is {sp} and level on overall pace. It makes up in the corners what it loses on the straights."
     else:
         text = f"{name} is level with the field on the straights and over a lap."
     if best_circuit and best_delta is not None and abs(best_delta) >= SPEED_NOISE_KPH:
-        text += f" Largest straight-line gap: {best_circuit} ({best_delta:+.1f} km/h)."
+        text += f" Its biggest gap on the straights was at {best_circuit}, {abs(best_delta):.1f} km/h {'up' if best_delta > 0 else 'down'}."
     if season >= 2026:
         text += (
-            " 2026 cars have active aero, a near-50/50 electric power split and no DRS, so speed-trap"
+            " 2026 cars have active aero, a near-even split of engine and electric power and no DRS, so speed-trap"
             " gaps this season reflect energy deployment as much as drag."
         )
     return text

@@ -29,19 +29,23 @@ Where it stands (expected-finish MAE in places / per-race rank
 correlation; "clean" leaves out races with rain or a red flag):
 
                          simulation      stay put      oracle rivals
-    2025, 10 rounds      1.83 / 0.88    2.27 / 0.84
-    2025, clean (8)      1.71 / 0.93    2.27 / 0.84    1.49 / 0.92
-    2026, 15 rounds      2.22 / 0.86    1.88 / 0.89
-    2026, clean (12)     1.78 / 0.93    1.87 / 0.89    1.52 / 0.92
+    2025, 10 rounds      1.76 / 0.85    2.28 / 0.80
+    2025, clean (8)      1.70 / 0.92    2.27 / 0.84    1.45 / 0.92
+    2026, 22 rounds      1.80 / 0.92    2.07 / 0.87    1.54 / 0.92
+    2026, clean (17)     1.64 / 0.94    2.00 / 0.88    1.41 / 0.94
+
+(December 2026: rounds 2-23, on models retrained after the season. Round 1
+has no form to go on.)
 
 Two things got it here. Phantom stops in the timing data
 (pipelines/silver/laps.py) had the 2025 figure at 2.31. And the pace each
 car is projected at was its last five laps; it is now its green-flag pace
 over the race so far blended with the pre-race estimate
 (field.REST_OF_RACE_PACE), which took clean 2026 races from 1.97 —
-behind "finish where you are now" — to 1.78. Races with a red flag
-remain far out (3.7-4.5 places against 1.4-3.0 for staying put): the
-stoppage hands everyone a free tyre change no snapshot can see coming.
+behind "finish where you are now" — to 1.78 on the 12 clean races run by
+then. Red flags still cost it: 2026's four red-flagged races average 2.7
+places out against 2.5 for staying put, because the stoppage hands everyone
+a free tyre change no snapshot can see coming.
 
 Usage:
     uv run python -m strategy_engine.validate_in_race [--delta 0.6] [--bunch] [--oracle-rivals]

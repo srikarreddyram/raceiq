@@ -14,6 +14,7 @@ underneath (search -> simulate -> score -> recommend) doesn't change.
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 from fastapi import APIRouter, HTTPException
 
 from models.common.data import load_race_features
@@ -26,6 +27,7 @@ from strategy_engine.simulation.monte_carlo import build_shared_context, race_mo
 from strategy_engine.state import RaceState
 from strategy_engine.tyre_pace import race_wear, tyre_adjusted_rivals
 from serving.api.schemas import (
+    CarNow,
     LapTimePredictionRequest,
     LapTimePredictionResponse,
     RecommendedStrategy,
@@ -39,6 +41,16 @@ from serving.api.schemas import (
 router = APIRouter(tags=["predictions"])
 
 
+TYRES = {"HYPERSOFT", "ULTRASOFT", "SUPERSOFT", "SOFT", "MEDIUM", "HARD", "SUPERHARD", "INTERMEDIATE", "WET"}
+
+
+def missing_tyre_data(row: pd.Series) -> bool:
+    """The timing feed never said what was on the car for about 1 lap in
+    130 (most of Miami 2025's opening stint, for one). There's no call to
+    make without it, and guessing a compound would be worse than saying so."""
+    return bool(pd.isna(row["stint_number"]) or pd.isna(row["tyre_age"]) or row["compound"] not in TYRES)
+
+
 def _load_state(race_id: str, lap_number: int, driver_id: str) -> RaceState:
     df = load_race_features()
     race_total_laps = df.loc[df.race_id == race_id, "lap_number"].max()
@@ -46,12 +58,21 @@ def _load_state(race_id: str, lap_number: int, driver_id: str) -> RaceState:
         raise HTTPException(status_code=404, detail=f"Unknown race_id: {race_id!r}")
 
     row = df[(df.race_id == race_id) & (df.lap_number == lap_number) & (df.driver_id == driver_id)]
-    if row.empty:
+    # On the lap a car retires the feed gives it no position: it has no race left to call.
+    if row.empty or pd.isna(row.iloc[0]["current_position"]):
         raise HTTPException(
             status_code=404,
             detail=f"No data for driver_id={driver_id!r} at race_id={race_id!r} lap {lap_number}",
         )
+    missing = missing_tyre_data(row.iloc[0])
+    if missing:
+        raise HTTPException(status_code=404, detail=f"No tyre data for driver_id={driver_id!r} at race_id={race_id!r} lap {lap_number}")
     return RaceState.from_gold_row(row.iloc[0], race_total_laps=int(race_total_laps))
+
+
+def _seconds(value: float | None) -> float | None:
+    """NaN isn't valid JSON, and a missing gap (nobody ahead) is a real answer."""
+    return None if value is None or not np.isfinite(value) else float(value)
 
 
 @router.post("/predict/laptime", response_model=LapTimePredictionResponse)
@@ -89,6 +110,14 @@ def predict_strategy_optimal(request: StrategyRequest) -> StrategyRecommendation
         team_id=recommendation["team_id"],
         current_lap=recommendation["current_lap"],
         laps_remaining=recommendation["laps_remaining"],
+        now=CarNow(
+            position=int(state.current_position),
+            compound=state.compound,
+            tyre_age=int(state.tyre_age),
+            gap_ahead=_seconds(state.gap_to_car_ahead),
+            driver_ahead=state.rival_ahead.driver_id if state.rival_ahead is not None else None,
+            gap_behind=_seconds(state.gap_to_car_behind),
+        ),
         n_simulations=request.n_simulations,
         n_candidates_evaluated=n_candidates,
         win_probability_model_estimate=recommendation["model_cross_checks"]["win_probability_model_estimate"],

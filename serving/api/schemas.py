@@ -135,12 +135,24 @@ class RecommendedStrategy(ScoredStrategy):
     finish_distribution: dict[int, float]
 
 
+class CarNow(BaseModel):
+    """The car's situation on the lap being called."""
+
+    position: int
+    compound: str
+    tyre_age: int
+    gap_ahead: float | None  # seconds; None for the leader
+    driver_ahead: str | None
+    gap_behind: float | None
+
+
 class StrategyRecommendation(BaseModel):
     circuit_id: str
     driver_id: str
     team_id: str
     current_lap: int
     laps_remaining: int
+    now: CarNow
     n_simulations: int
     n_candidates_evaluated: int
     # The Win Probability and Final Race Position models' own estimates

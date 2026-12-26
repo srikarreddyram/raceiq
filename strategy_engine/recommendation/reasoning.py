@@ -10,6 +10,7 @@ rather than a generic placeholder sentence.
 from __future__ import annotations
 
 import math
+import re
 
 from strategy_engine.oracles import (
     predict_expected_finish_now,
@@ -27,6 +28,35 @@ _WIN_PROBABILITY_DISAGREEMENT_THRESHOLD = 0.15
 _EXPECTED_FINISH_DISAGREEMENT_THRESHOLD = 3.0
 
 
+def _name(driver_id: str) -> str:
+    """"max_verstappen" -> "Verstappen": the engine only knows ids, people don't."""
+    return driver_id.split("_")[-1].title()
+
+
+def _plan_in_words(label: str) -> str:
+    """The strategy label ("Pit lap 39 -> HARD") as a sentence would put it."""
+    stops = re.findall(r"lap (\d+) -> (\w+)", label)
+    if not stops:
+        return "no further stops"
+    return ", then ".join(f"lap {lap} for {compound.lower()}s" for lap, compound in stops)
+
+
+def _alternative_line(top: StrategyScore, alternative: StrategyScore) -> str:
+    """The runner-up against the pick. Which of the two is steadier is
+    compared, not assumed: this used to call every alternative "lower risk",
+    including the ones whose spread was wider."""
+    spread, top_spread = math.sqrt(alternative.risk_score), math.sqrt(top.risk_score)
+    if abs(spread - top_spread) < 0.05:
+        steadiness = "just as steady"
+    elif spread < top_spread:
+        steadiness = f"steadier (finishes spread by {spread:.1f} places, not {top_spread:.1f})"
+    else:
+        steadiness = f"less predictable (finishes spread by {spread:.1f} places, not {top_spread:.1f})"
+    points = alternative.expected_points - top.expected_points
+    worth = "worth the same points" if abs(points) < 0.05 else f"worth {abs(points):.1f} {'more' if points > 0 else 'fewer'} points"
+    return f"Next best is {_plan_in_words(alternative.label)}: {worth} on average, and {steadiness}."
+
+
 def build_reasoning(
     state: RaceState,
     top: StrategyScore,
@@ -38,58 +68,44 @@ def build_reasoning(
 
     remaining_life = predict_remaining_tyre_life(state)
     bullets.append(
-        f"Current {state.compound} tyres (age {state.tyre_age:.0f} laps) predicted to have "
-        f"~{remaining_life:.0f} laps of life left."
+        f"The {state.compound.lower()}s are {state.tyre_age:.0f} laps old, with about {remaining_life:.0f} laps left in them."
     )
+
+    if state.rival_ahead is not None and state.gap_to_car_ahead is not None:
+        rival = state.rival_ahead
+        bullets.append(
+            f"{_name(rival.driver_id)} is {state.gap_to_car_ahead:.1f} s ahead on {rival.tyre_age:.0f}-lap-old {rival.compound.lower()}s."
+        )
 
     # `is not None` isn't enough: a first-time venue (Madring 2026) carries
     # NaN here, which printed as "nan% of prior races".
     if state.historical_sc_rate is not None and math.isfinite(state.historical_sc_rate):
         bullets.append(
-            f"Safety car has appeared in {state.historical_sc_rate * 100:.0f}% of prior races at this circuit."
+            f"{state.historical_sc_rate * 100:.0f}% of past races here had a safety car; "
+            f"{top.safety_car_encounter_rate * 100:.0f}% of these simulations do from this lap on."
         )
     else:
-        bullets.append("First race at this circuit: no safety-car or track-temperature history to lean on.")
+        bullets.append("First race at this circuit, so there's no safety-car or track-temperature history to lean on.")
 
-    if state.condition_delta is not None and math.isfinite(state.condition_delta):
-        direction = "above" if state.condition_delta > 0 else "below"
+    if state.condition_delta is not None and math.isfinite(state.condition_delta) and abs(state.condition_delta) >= 1:
+        direction = "warmer" if state.condition_delta > 0 else "cooler"
+        bullets.append(f"The track is {abs(state.condition_delta):.0f} °C {direction} than usual here.")
+
+    # The two classifiers are trained separately from the simulation, so a
+    # large gap means one of them is wrong. It's said, not hidden.
+    if abs(static_win_probability - top.win_probability) >= _WIN_PROBABILITY_DISAGREEMENT_THRESHOLD:
         bullets.append(
-            f"Track temperature is {abs(state.condition_delta):.1f}C {direction} this circuit's historical average."
+            f"The win-probability model disagrees: it gives {static_win_probability * 100:.0f}% from here, "
+            f"against the simulation's {top.win_probability * 100:.0f}%."
         )
-
-    if state.rival_ahead is not None and state.gap_to_car_ahead is not None:
+    if abs(static_expected_finish - top.expected_finish) >= _EXPECTED_FINISH_DISAGREEMENT_THRESHOLD:
         bullets.append(
-            f"Gap to car ahead ({state.rival_ahead.driver_id}, {state.rival_ahead.compound} "
-            f"tyres, age {state.rival_ahead.tyre_age:.0f}): {state.gap_to_car_ahead:.1f}s."
-        )
-
-    bullets.append(
-        f"{top.label}: {top.win_probability * 100:.0f}% win, {top.podium_probability * 100:.0f}% podium, "
-        f"expected P{top.expected_finish:.1f} across simulations "
-        f"({top.safety_car_encounter_rate * 100:.0f}% of runs encountered a safety car)."
-    )
-
-    win_disagreement = abs(static_win_probability - top.win_probability)
-    if win_disagreement >= _WIN_PROBABILITY_DISAGREEMENT_THRESHOLD:
-        bullets.append(
-            f"Note: the Win Probability model's independent estimate for this driver's current position "
-            f"is {static_win_probability * 100:.0f}%, notably different from the simulation's "
-            f"{top.win_probability * 100:.0f}% for the recommended strategy — worth a sanity check before acting."
-        )
-
-    finish_disagreement = abs(static_expected_finish - top.expected_finish)
-    if finish_disagreement >= _EXPECTED_FINISH_DISAGREEMENT_THRESHOLD:
-        bullets.append(
-            f"Note: the Final Race Position model's independent estimate for this driver's current position "
-            f"is P{static_expected_finish:.1f}, notably different from the simulation's P{top.expected_finish:.1f} "
-            f"for the recommended strategy — worth a sanity check before acting."
+            f"The finishing-position model disagrees: it expects P{static_expected_finish:.1f} from here, "
+            f"against the simulation's P{top.expected_finish:.1f}."
         )
 
     if alternative is not None:
-        bullets.append(
-            f"Alternative — {alternative.label}: lower risk (variance {alternative.risk_score:.1f} vs "
-            f"{top.risk_score:.1f}) but {alternative.expected_points:.1f} expected points vs {top.expected_points:.1f}."
-        )
+        bullets.append(_alternative_line(top, alternative))
 
     return bullets
 
