@@ -2,7 +2,8 @@
 
 Build order matters: lap_features first (everything else reads from it),
 then driver_history and circuit_history (both read gold.lap_features +
-silver.races), then race_features (assembles all three). Safe to re-run
+silver.races), then race_features (assembles all three), then race_summary
+(what happened in each race, for the history pages). Safe to re-run
 anytime — every table is a full `CREATE OR REPLACE`.
 
 Usage:
@@ -14,7 +15,7 @@ from __future__ import annotations
 import logging
 
 from car_profiles.inference import characteristics as car_profiles
-from pipelines.gold import circuit_history, driver_history, lap_features, race_features
+from pipelines.gold import circuit_history, driver_history, lap_features, race_features, race_summary
 from pipelines.gold.db import get_connection
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ BUILD_ORDER = [
     ("circuit_history", circuit_history.build),
     ("car_profiles", car_profiles.build),
     ("race_features", race_features.build),
+    ("race_summary", race_summary.build),
 ]
 
 
